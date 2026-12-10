@@ -2273,19 +2273,7 @@ async function _jdSetStatus(jobId, statusKey, label, extra = {}) {
 }
 
 async function _addJobNote(jobId, message) {
-  const attempts = [
-    () => trpcMutate('jobs.addNote',    { jobId, message }),
-    () => trpcMutate('jobs.addEvent',   { jobId, message, event_type: 'note' }),
-    () => trpcMutate('jobs.createNote', { jobId, message }),
-    () => trpcMutate('events.create',   { jobId, message, type: 'note' }),
-  ];
-  for (const fn of attempts) {
-    try { return await fn(); } catch(e) {
-      if (e.message?.includes('404') || e.message?.includes('No procedure') || e.message?.includes('not found')) continue;
-      throw e;
-    }
-  }
-  throw new Error('Note endpoint not found — open portal F12 to discover exact endpoint name');
+  return trpcMutate('jobs.addNote', { id: jobId, text: message });
 }
 
 function _jdBuildActions(actDiv, job, jobId) {
@@ -2315,23 +2303,6 @@ function _jdBuildActions(actDiv, job, jobId) {
     }
     actDiv.appendChild(btn);
   });
-  // Quotation job toggle
-  const qToggle = document.createElement('button');
-  qToggle.className = 'jd-btn';
-  qToggle.title = job.quotation ? 'Remove quotation flag from this job' : 'Mark this job as a quotation job';
-  qToggle.textContent = job.quotation ? '💼 Unmark Quotation' : '💼 Mark Quotation Job';
-  qToggle.addEventListener('click', async () => {
-    qToggle.disabled = true; qToggle.textContent = '…';
-    try {
-      await trpcMutate('jobs.update', { id: jobId, quotation: !job.quotation });
-      clearCache();
-      const modal = document.getElementById('jd-modal');
-      modal.innerHTML = '<div class="jd-spinner"><div class="spinner"></div>Refreshing…</div>';
-      const nd = await api.getJob(jobId);
-      modal.innerHTML = ''; modal.appendChild(buildJobDetail(nd, jobId));
-    } catch(e) { qToggle.disabled=false; qToggle.textContent=job.quotation?'💼 Unmark Quotation':'💼 Mark Quotation Job'; setStatus('Failed: '+e.message,false); }
-  });
-  actDiv.appendChild(qToggle);
   // Open 3-panel quotation builder
   const qbBtn = document.createElement('button');
   qbBtn.className = 'jd-btn jd-btn-primary';
@@ -3499,7 +3470,7 @@ function _qbBuildEditorPanel() {
       const msg     = document.getElementById('qb-message')?.value?.trim() || null;
       const payload = lines.map((l, i) => ({
         position: i + 1, description: l.description,
-        qty: Number(l.qty) || 1, unit_price: Number(l.unit_price) || 0,
+        qty: Number(l.qty) || 1, unitPrice: Number(l.unit_price) || 0,
       }));
       let result;
       if (_qbQuotation) {
@@ -5238,6 +5209,7 @@ async function saveJob() {
       ...(access                ? {accessNotes: access}                      : {}),
       ...(notes                 ? {notes}                                    : {}),
       ...(_addJobEngineers.length ? {engineerId: _addJobEngineers[0].id}    : {}),
+      ...(_addJobEngineers.length > 1 ? {additionalEngineerIds: _addJobEngineers.slice(1).map(e => e.id)} : {}),
     });
     const jobId = job?.id;
     if (!jobId) throw new Error('No job ID returned');
@@ -6671,7 +6643,7 @@ function _buildInvBodyHTML() {
       </div>
       <div class="inv-detail-actions">
         ${status!=='paid'&&status!=='void'&&status!=='draft'?`<button class="inv-act-btn primary" data-rpay="${inv.id}" data-rbal="${balance}" data-rno="${esc(inv.invoiceNo||'')}">₤ Record Payment</button>`:''}
-        ${status==='draft'?`<button class="inv-act-btn" data-issue="${inv.id}">Issue Invoice</button>`:''}
+        ${status==='draft'?`<button class="inv-act-btn" data-issue="${inv.id}">Issue &amp; Email</button>`:''}
         ${inv.pdfPath?`
           <button class="inv-act-btn" data-vpdf="${inv.id}">👁 View PDF</button>
           <button class="inv-act-btn" data-dlpdf="${inv.id}" data-dlno="${esc(inv.invoiceNo||inv.id)}">⬇ Download</button>
@@ -7160,6 +7132,7 @@ function _wireInvControls() {
       const toAddr = btn.dataset.emEmail  || '';
       // Job ID: get from WA button in same row (reliable sibling lookup)
       const jobId  = btn.closest('tr')?.querySelector('[data-wa-jobid]')?.dataset?.waJobid || '';
+      const isDraft = _invAllItems.find(i => i.id === invId)?.status === 'draft';
 
       document.getElementById('inv-email-modal')?.remove();
 
@@ -7186,6 +7159,7 @@ function _wireInvControls() {
 
           <!-- Form -->
           <div style="padding:16px 22px 20px">
+            ${isDraft ? '<div style="font-size:12px;font-weight:600;color:#d97706;margin-bottom:12px">This invoice is a draft. Sending it also issues it.</div>' : ''}
             <div style="margin-bottom:12px">
               <label style="font-size:11px;font-weight:700;color:var(--text2,#64748b);text-transform:uppercase;letter-spacing:.5px;display:block;margin-bottom:5px">To</label>
               <input id="inv-em-to" type="email" value="${esc(toAddr)}" placeholder="client@example.com"
@@ -7252,9 +7226,10 @@ function _wireInvControls() {
         sendBtn.disabled = true; sendBtn.textContent = 'Sending…';
         statusEl.style.color = 'var(--muted,#8892b0)'; statusEl.textContent = 'Sending invoice…';
         try {
-          const payload = { invoiceId: invId };
+          const payload = { invoiceId: invId, to: toVal };
           if (ccList.length) payload.cc = ccList;
           await trpcMutate('invoices.send', payload);
+          if (isDraft) _loadInvoices(false);
 
           // Persist timestamp
           const userName = user?.name || user?.email || 'Staff';
@@ -7359,16 +7334,10 @@ function _wireInvControls() {
   });
 
   document.querySelectorAll('[data-issue]').forEach(btn => {
-    btn.addEventListener('click', async e => {
+    btn.addEventListener('click', e => {
       e.stopPropagation();
-      btn.disabled = true; btn.textContent = 'Issuing…';
-      try {
-        await trpcMutate('invoices.issue', { invoiceId: btn.dataset.issue });
-        await _loadInvoices(false);
-      } catch(err) {
-        btn.disabled = false; btn.textContent = 'Issue Invoice';
-        alert('Failed to issue: ' + (err?.message || err));
-      }
+      // There is no separate issue call: sending a draft is what issues it
+      document.querySelector(`.inv-email-btn[data-em-invid="${btn.dataset.issue}"]`)?.click();
     });
   });
 
@@ -10154,79 +10123,31 @@ function _openCertDetail(c) {
   // ── Draft issuing section (only when status === 'draft') ──
   if (c.status === 'draft') {
     var _DCPROXY = 'https://gb-proxy.gbmandeep.workers.dev/trpc';
-    function _dcISO(d){ return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
-    function _dcAdd(iso,mo,minus){ var d=new Date(iso+'T00:00:00'); d.setMonth(d.getMonth()+mo); d.setDate(d.getDate()-minus); return _dcISO(d); }
-    var _DC_RULES={ pat:{m:12,d:1}, cp12:{m:12,d:1}, gas_safety:{m:12,d:1}, gas_safety_cp12:{m:12,d:1},
-      fire_risk_assessment:{m:12,d:1}, fire_alarm:{m:12,d:1}, emergency_lighting:{m:12,d:1}, eicr:{m:60,d:1}, epc:{m:120,d:1} };
-    var _DC_QUICK={ eicr:[{l:'3 Years',m:36},{l:'5 Years',m:60}], emergency_lighting:[{l:'6 Months',m:6},{l:'12 Months',m:12}] };
-    var _dcRule=_DC_RULES[c.cert_type_id], _dcToday=_dcISO(new Date());
-    var _dcInitIss=c.issue_date||_dcToday;
-    var _dcInitExp=c.expiry_date||(_dcRule?_dcAdd(_dcInitIss,_dcRule.m,_dcRule.d):'');
-    var _dcQuick=_DC_QUICK[c.cert_type_id]||[];
 
     var dcSec=document.createElement('div');
     dcSec.style.cssText='margin-top:16px;padding:14px 16px;background:rgba(79,70,229,.06);border:1px solid rgba(79,70,229,.2);border-radius:8px';
     var dcTtl=document.createElement('div');
-    dcTtl.style.cssText='font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#818cf8;margin-bottom:12px';
+    dcTtl.style.cssText='font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#818cf8;margin-bottom:8px';
     dcTtl.textContent='Issue This Certificate'; dcSec.appendChild(dcTtl);
 
-    var dcFRow=document.createElement('div'); dcFRow.style.cssText='display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end';
+    // certs.issue takes no dates, so none are asked for here
+    var dcNote=document.createElement('div');
+    dcNote.style.cssText='font-size:12px;color:var(--text2)';
+    dcNote.textContent='The system sets the issue and expiry dates. To change them afterwards, use the main portal.';
+    dcSec.appendChild(dcNote);
 
-    var dcIS=document.createElement('input'); dcIS.type='date'; dcIS.value=_dcInitIss;
-    dcIS.style.cssText='border:1px solid var(--border);border-radius:6px;padding:6px 10px;font-size:13px;color:var(--text);background:var(--bg2);color-scheme:dark;width:158px';
-    var dcIsF=document.createElement('div');
-    dcIsF.innerHTML='<label style="display:block;font-size:10px;font-weight:700;color:var(--text3);text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px">Issue Date</label>';
-    dcIsF.appendChild(dcIS); dcFRow.appendChild(dcIsF);
-
-    var dcEX=document.createElement('input'); dcEX.type='date'; dcEX.value=_dcInitExp;
-    dcEX.style.cssText='border:1px solid var(--border);border-radius:6px;padding:6px 10px;font-size:13px;color:var(--text);background:var(--bg2);color-scheme:dark;width:158px';
-    var dcExF=document.createElement('div');
-    dcExF.innerHTML='<label style="display:block;font-size:10px;font-weight:700;color:var(--text3);text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px">Expiry Date</label>';
-    dcExF.appendChild(dcEX); dcFRow.appendChild(dcExF);
-
-    var dcNX=document.createElement('input'); dcNX.type='checkbox';
-    dcNX.style.cssText='cursor:pointer;width:14px;height:14px;accent-color:#818cf8'; if(c.no_expiry) dcNX.checked=true;
-    var dcNxLbl=document.createElement('label');
-    dcNxLbl.style.cssText='display:flex;align-items:center;gap:6px;padding-bottom:8px;cursor:pointer;font-size:12px;color:var(--text2)';
-    dcNxLbl.appendChild(dcNX); dcNxLbl.appendChild(document.createTextNode(' No expiry'));
-    dcFRow.appendChild(dcNxLbl); dcSec.appendChild(dcFRow);
-    if(c.no_expiry){ dcExF.style.opacity='0.3'; dcEX.disabled=true; }
-
-    dcNX.addEventListener('change',function(){ dcExF.style.opacity=dcNX.checked?'0.3':'1'; dcEX.disabled=dcNX.checked; });
-    dcIS.addEventListener('change',function(){ if(!dcNX.checked&&_dcRule) dcEX.value=_dcAdd(dcIS.value,_dcRule.m,_dcRule.d); });
-
-    if(_dcQuick.length){
-      var dcQRow=document.createElement('div'); dcQRow.style.cssText='display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap';
-      var dcQL=document.createElement('span'); dcQL.style.cssText='font-size:11px;font-weight:600;color:var(--text3)'; dcQL.textContent='Quick:'; dcQRow.appendChild(dcQL);
-      _dcQuick.forEach(function(qb){
-        var qbBtn=document.createElement('button'); qbBtn.textContent=qb.l;
-        qbBtn.style.cssText='padding:4px 11px;border-radius:5px;font-size:11px;font-weight:700;cursor:pointer;border:1.5px solid #4f46e5;color:#818cf8;background:transparent';
-        qbBtn.addEventListener('click',function(){
-          if(!dcIS.value){alert('Set issue date first');return;}
-          dcEX.value=_dcAdd(dcIS.value,qb.m,1); dcNX.checked=false; dcExF.style.opacity='1'; dcEX.disabled=false;
-          dcQRow.querySelectorAll('button').forEach(function(b){b.style.background='transparent';b.style.color='#818cf8';});
-          qbBtn.style.background='#4f46e5'; qbBtn.style.color='#fff';
-        }); dcQRow.appendChild(qbBtn);
-      }); dcSec.appendChild(dcQRow);
-    }
-
-    var dcIRow=document.createElement('div'); dcIRow.style.cssText='display:flex;align-items:center;gap:10px;margin-top:14px;flex-wrap:wrap';
+    var dcIRow=document.createElement('div'); dcIRow.style.cssText='display:flex;align-items:center;gap:10px;margin-top:12px;flex-wrap:wrap';
     var dcIBtn=document.createElement('button'); dcIBtn.textContent='Issue Certificate';
     dcIBtn.style.cssText='padding:8px 18px;border-radius:7px;font-size:13px;font-weight:600;cursor:pointer;border:none;background:#4f46e5;color:#fff';
     var dcIMsg=document.createElement('span'); dcIMsg.style.cssText='font-size:12px';
     dcIRow.appendChild(dcIBtn); dcIRow.appendChild(dcIMsg); dcSec.appendChild(dcIRow);
 
     dcIBtn.addEventListener('click',async function(){
-      var issDate=dcIS.value, noExp=dcNX.checked, expDate=noExp?null:dcEX.value;
-      if(!issDate){dcIMsg.style.color='#f87171';dcIMsg.textContent='Set issue date';return;}
-      if(!noExp&&!expDate){dcIMsg.style.color='#f87171';dcIMsg.textContent='Set expiry date';return;}
+      if(!confirm('Issue this certificate?\n\nIt gets a certificate number, is locked, and may be emailed to the client.')) return;
       dcIBtn.disabled=true; dcIBtn.textContent='Issuing…'; dcIMsg.textContent='';
       try{
-        var payload={id:c.id,issue_date:issDate};
-        if(!noExp&&expDate) payload.expiry_date=expDate;
-        if(noExp) payload.no_expiry=true;
         var resp=await fetch(_DCPROXY+'/certs.issue',{method:'POST',credentials:'include',
-          headers:{'Content-Type':'application/json'},body:JSON.stringify({json:payload})});
+          headers:{'Content-Type':'application/json'},body:JSON.stringify({json:{id:c.id}})});
         var data=await resp.json(); var row=Array.isArray(data)?data[0]:data;
         if(row&&row.error) throw new Error((row.error.json&&row.error.json.message)||'Error');
         dcIMsg.style.color='#4ade80'; dcIMsg.textContent='✓ Issued!';
