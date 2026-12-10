@@ -5475,23 +5475,13 @@ async function _doGlobalSearch(q) {
   const resultsEl = document.getElementById('gs-results');
   if (!resultsEl) return;
   resultsEl.innerHTML = '<div class="gsearch-hint">Searching…</div>';
-  const attempts = [
-    () => trpcQuery('jobs.search',  { query: q, limit: 30 }),
-    () => trpcQuery('jobs.list',    { search: q, limit: 30 }),
-    () => trpcQuery('diary.search', { query: q, limit: 30 }),
-    () => trpcQuery('jobs.query',   { q, limit: 30 }),
-  ];
-  let results = null;
-  for (const fn of attempts) {
-    try { results = await fn(); break; } catch(e) {
-      if (e.message?.includes('404') || e.message?.includes('No procedure') || e.message?.includes('not found')) continue;
-      resultsEl.innerHTML = `<div class="gsearch-hint" style="color:#ef4444">⚠ ${esc(e.message)}</div>`; return;
-    }
+  let results;
+  try {
+    results = await trpcQuery('jobs.list', { query: q, limit: 30 });
+  } catch(e) {
+    resultsEl.innerHTML = `<div class="gsearch-hint" style="color:#ef4444">⚠ ${esc(e.message)}</div>`; return;
   }
-  if (!results) {
-    resultsEl.innerHTML = '<div class="gsearch-hint">Search not yet available — open portal F12 to find the endpoint name</div>'; return;
-  }
-  const jobs = Array.isArray(results) ? results : (results?.jobs || results?.items || results?.data || []);
+  const jobs = results?.jobs || [];
 
   // Also search locally-loaded diary data — this catches unassigned jobs the API may not return
   const seen   = new Set(jobs.map(j => j.id).filter(Boolean));
