@@ -62,7 +62,10 @@ const api = {
   me:       ()                   => trpcQuery('auth.officeMe'),
   logout:   ()                   => trpcMutate('auth.officeLogout'),
   week:     (weekOf)             => trpcQuery('diary.week', { weekOf }),
-  reschedule:(jobId, date, engId)=> trpcMutate('jobs.update', { id: jobId, scheduledDate: date, ...(engId != null ? { engineerIds: [engId] } : {}) }),
+  // engId: undefined = move date only, null = unassign. The server silently ignores unknown keys.
+  reschedule:(jobId, date, engId)=> engId === undefined
+    ? trpcMutate('jobs.update', { id: jobId, scheduledDate: date })
+    : trpcMutate('diary.reschedule', { jobId, date, engineerId: engId }),
   createJob: async (data) => {
     const attempts = [
       () => trpcMutate('jobs.create',    data),
@@ -663,7 +666,7 @@ function renderWeek(lanes) {
         const toEng  = cell.dataset.engId || null;
         if (!dragJob || (dragDate2===toDate && dragEng===toEng)) return;
         setStatus('Moving…');
-        try { await api.reschedule(dragJob, toDate, toEng); clearCache(); await loadWeekKeepScroll(true); setStatus('Moved ✓'); }
+        try { await api.reschedule(dragJob, toDate, toEng === dragEng ? undefined : toEng); clearCache(); await loadWeekKeepScroll(true); setStatus('Moved ✓'); }
         catch(ex) { setStatus('Move failed: '+ex.message, false); }
       });
       grid.appendChild(cell);
@@ -833,7 +836,7 @@ function weekCard(job, iso, engId) {
       const nd = new Date(iso); nd.setDate(nd.getDate() + opt.days);
       const newDate = nd.toISOString().slice(0, 10);
       setStatus('Moving…');
-      try { await api.reschedule(job.id, newDate, engId||null); clearCache(); await loadWeekKeepScroll(true); setStatus('Moved ✓'); }
+      try { await api.reschedule(job.id, newDate); clearCache(); await loadWeekKeepScroll(true); setStatus('Moved ✓'); }
       catch(ex) { setStatus('Move failed: ' + (ex.message||ex), false); }
     });
     mvDrop.appendChild(b);
@@ -2146,7 +2149,7 @@ function dayRow(job, engineer, dateISO) {
       dragJob = null; dragDate2 = null; dragEng = null;
       try {
         setStatus('Reassigning…');
-        await api.reschedule(jid, fromDate, engineer?.id);
+        await api.reschedule(jid, fromDate, engineer?.id ?? null);
         setStatus(`Moved to ${engineer?.name || 'engineer'} ✓`);
         clearCache();
         if (dayFrom && dayTo && dayFrom !== dayTo) await loadDayRange(true); else await loadDay(true);
@@ -2156,7 +2159,7 @@ function dayRow(job, engineer, dateISO) {
       const poolJob = _dragPoolJob; _dragPoolJob = null;
       try {
         setStatus('Assigning…');
-        await api.reschedule(poolJob.id, poolJob._date || curDate, engineer?.id);
+        await api.reschedule(poolJob.id, poolJob._date || curDate, engineer?.id ?? null);
         setStatus(`Assigned to ${engineer?.name || 'engineer'} ✓`);
         clearCache();
         if (dayFrom && dayTo && dayFrom !== dayTo) await loadDayRange(true); else await loadDay(true);
