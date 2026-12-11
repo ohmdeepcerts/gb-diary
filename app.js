@@ -1992,17 +1992,21 @@ function dayRow(job, engineer, dateISO) {
 
       tr.draggable = false; // lets the mouse select text in the box
       redraw(`
-        <div class="amt-edit-wrap">
-          <input type="text" class="time-inp" maxlength="32" placeholder="e.g. 9-11">
-          <button class="amt-save-btn" title="Save (Enter)">✓</button>
-          <button class="amt-cancel-btn" title="Cancel (Esc)">✕</button>
-        </div>
-        <div class="time-slots">${slots.map(s => `<button class="time-slot">${esc(s)}</button>`).join('')}</div>`);
+        <div class="time-pop">
+          <div class="amt-edit-wrap">
+            <input type="text" class="time-inp" maxlength="32" placeholder="e.g. 9-11">
+            <button class="amt-save-btn" title="Save (Enter)">✓</button>
+            <button class="amt-cancel-btn" title="Cancel (Esc)">✕</button>
+          </div>
+          <div class="time-slots">${slots.map(s => `<button class="time-slot">${esc(s)}</button>`).join('')}</div>
+        </div>`);
 
       const inp     = timeTd.querySelector('.time-inp');
       let   _saving = false;
       inp.value = current;
       inp.focus(); inp.select();
+      // a click on the pop-up's own background must not close it
+      timeTd.querySelector('.time-pop').addEventListener('mousedown', e2 => { if (e2.target !== inp) e2.preventDefault(); });
 
       const close = html => { redraw(html); tr.draggable = true; };
 

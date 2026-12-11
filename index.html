@@ -565,12 +565,19 @@
     opacity: .5; color: var(--text3);
   }
   .amt-td:hover .amt-edit-icon, .time-td:hover .amt-edit-icon { display: inline; }
+  .time-td { position: relative; }
+  /* floats over the neighbouring cells so the narrow column does not clip it */
+  .time-pop {
+    position: absolute; top: 2px; left: 0; z-index: 20; width: max-content; padding: 6px;
+    background: var(--bg2); border: 1px solid var(--border); border-radius: 8px;
+    box-shadow: 0 6px 18px rgba(0,0,0,.22); text-align: left;
+  }
   .time-inp {
-    width: 80px; height: 26px; background: var(--bg3); border: 1px solid var(--red);
-    border-radius: 5px; color: var(--text); padding: 0 5px; font-size: 12px;
+    width: 140px; height: 26px; background: var(--bg3); border: 1px solid var(--red);
+    border-radius: 5px; color: var(--text); padding: 0 6px; font-size: 12px;
     font-weight: 600; outline: none; font-family: inherit;
   }
-  .time-slots { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 4px; max-width: 130px; }
+  .time-slots { display: flex; gap: 3px; margin-top: 5px; }
   .time-slot {
     border: 1px solid var(--border); border-radius: 4px; background: var(--bg2); color: var(--text2);
     font-family: inherit; font-size: 10px; font-weight: 600; padding: 1px 6px; cursor: pointer;
@@ -1274,7 +1281,7 @@
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
-<script src="app.js?v=20261211a"></script>
+<script src="app.js?v=20261211b"></script>
 <span id="email-sync-pill"></span>
 </body>
 </html>
