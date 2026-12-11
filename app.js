@@ -97,6 +97,10 @@ const api = {
   updateAmount: async (jobId, amount) => {
     return trpcMutate('jobs.update', { id: jobId, price: amount });
   },
+  // An extra visit keeps its own time, so it is saved on the visit and not on the job
+  updateTime: (job, time) => job.visit_plan
+    ? trpcMutate('jobs.moveVisit', { planId: job.visit_plan.id, date: job.visit_plan.visit_date, engineerId: job.visit_plan.engineer_id, timeslot: time })
+    : trpcMutate('jobs.update', { id: job.id, timeslot: time }),
   updateNotes: async (jobId, job, value) => {
     return trpcMutate('jobs.update', { id: jobId, description: value });
   },
@@ -1904,8 +1908,8 @@ function dayRow(job, engineer, dateISO) {
   // Access
   cells.push(`<td title="${esc(access)}">${esc((access||'—').length>14?(access||'—').slice(0,14)+'…':(access||'—'))}</td>`);
 
-  // Time
-  cells.push(`<td style="font-weight:600">${esc(time||'—')}</td>`);
+  // Time — click to edit inline
+  cells.push(`<td class="time-td" title="Click to edit time" style="font-weight:600;cursor:pointer"><span class="time-val">${esc(time||'—')}</span><span class="amt-edit-icon">✎</span></td>`);
 
   // Amount — click to edit inline
   cells.push(`<td class="amt-td" data-raw="${rawAmount ?? ''}" title="Click to edit amount" style="text-align:right;font-variant-numeric:tabular-nums;font-weight:600;cursor:pointer;position:relative">
@@ -1966,6 +1970,76 @@ function dayRow(job, engineer, dateISO) {
       e.stopPropagation();
       const currentDesc = _jobDescOverride[job.id] !== undefined ? _jobDescOverride[job.id] : (desc === '—' ? '' : desc);
       showDescEditor(descTd, job, currentDesc);
+    });
+  }
+
+  // Inline time editor
+  const timeTd = tr.querySelector('.time-td');
+  if (timeTd) {
+    timeTd.addEventListener('click', e => {
+      e.stopPropagation();
+      if (timeTd.querySelector('.time-inp')) return; // already editing
+
+      const current = jobTime(job);
+      const before  = timeTd.innerHTML;
+      const slots   = _jobOptions?.timeslots || ['9-11','11-1','1-3','3-5'];
+      const redraw  = html => {
+        const sc = document.querySelector('.day-table-area');
+        const sy = sc?.scrollTop ?? 0;
+        timeTd.innerHTML = html;
+        if (sc) sc.scrollTop = sy;
+      };
+
+      tr.draggable = false; // lets the mouse select text in the box
+      redraw(`
+        <div class="amt-edit-wrap">
+          <input type="text" class="time-inp" maxlength="32" placeholder="e.g. 9-11">
+          <button class="amt-save-btn" title="Save (Enter)">✓</button>
+          <button class="amt-cancel-btn" title="Cancel (Esc)">✕</button>
+        </div>
+        <div class="time-slots">${slots.map(s => `<button class="time-slot">${esc(s)}</button>`).join('')}</div>`);
+
+      const inp     = timeTd.querySelector('.time-inp');
+      let   _saving = false;
+      inp.value = current;
+      inp.focus(); inp.select();
+
+      const close = html => { redraw(html); tr.draggable = true; };
+
+      const save = async () => {
+        if (_saving) return;
+        const val = inp.value.trim();
+        if (val === current) { close(before); return; }
+        _saving = true;
+        const savBtn = timeTd.querySelector('.amt-save-btn');
+        if (savBtn) { savBtn.textContent = '…'; savBtn.disabled = true; }
+        try {
+          await api.updateTime(job, val);
+          job.timeslot = val;
+          if (job.visit_plan) job.visit_plan.timeslot = val;
+          close(`<span class="time-val">${esc(val || '—')}</span><span class="amt-edit-icon">✎</span>`);
+          clearCache();
+          setStatus(`Time updated to ${val || 'none'} · ${now()}`);
+        } catch(ex) {
+          close(before);
+          setStatus('Failed: ' + (ex.message || 'unknown'), false);
+        }
+      };
+
+      inp.addEventListener('keydown', e2 => {
+        e2.stopPropagation();
+        if (e2.key === 'Enter')  { e2.preventDefault(); save(); }
+        if (e2.key === 'Escape') { e2.preventDefault(); close(before); }
+      });
+      // mousedown + preventDefault keeps the box focused while a button is clicked
+      const press = (el, fn) => el.addEventListener('mousedown', e2 => { e2.preventDefault(); e2.stopPropagation(); fn(); });
+      press(timeTd.querySelector('.amt-save-btn'), save);
+      press(timeTd.querySelector('.amt-cancel-btn'), () => close(before));
+      timeTd.querySelectorAll('.time-slot').forEach(b => press(b, () => { inp.value = b.textContent; save(); }));
+
+      inp.addEventListener('blur', () => {
+        setTimeout(() => { if (!_saving && inp.isConnected && !timeTd.contains(document.activeElement)) close(before); }, 150);
+      });
     });
   }
 

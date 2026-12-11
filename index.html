@@ -560,11 +560,22 @@
   .copy-cell .copy-btn.copied { color: #059669; border-color: #059669; }
 
   /* ── Inline amount editor ── */
-  .amt-td .amt-edit-icon {
+  .amt-td .amt-edit-icon, .time-td .amt-edit-icon {
     display: none; margin-left: 4px; font-size: 10px;
     opacity: .5; color: var(--text3);
   }
-  .amt-td:hover .amt-edit-icon { display: inline; }
+  .amt-td:hover .amt-edit-icon, .time-td:hover .amt-edit-icon { display: inline; }
+  .time-inp {
+    width: 80px; height: 26px; background: var(--bg3); border: 1px solid var(--red);
+    border-radius: 5px; color: var(--text); padding: 0 5px; font-size: 12px;
+    font-weight: 600; outline: none; font-family: inherit;
+  }
+  .time-slots { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 4px; max-width: 130px; }
+  .time-slot {
+    border: 1px solid var(--border); border-radius: 4px; background: var(--bg2); color: var(--text2);
+    font-family: inherit; font-size: 10px; font-weight: 600; padding: 1px 6px; cursor: pointer;
+  }
+  .time-slot:hover { border-color: var(--red); color: var(--red); }
   .amt-edit-wrap {
     display: inline-flex; align-items: center; gap: 2px;
     justify-content: flex-end;
@@ -1263,7 +1274,7 @@
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
-<script src="app.js?v=20261210c"></script>
+<script src="app.js?v=20261211a"></script>
 <span id="email-sync-pill"></span>
 </body>
 </html>
