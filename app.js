@@ -1991,6 +1991,7 @@ function dayRow(job, engineer, dateISO) {
       };
 
       tr.draggable = false; // lets the mouse select text in the box
+      timeTd.classList.add('time-open'); // cells hide overflow, which would clip the pop-up
       redraw(`
         <div class="time-pop">
           <div class="amt-edit-wrap">
@@ -2008,7 +2009,7 @@ function dayRow(job, engineer, dateISO) {
       // a click on the pop-up's own background must not close it
       timeTd.querySelector('.time-pop').addEventListener('mousedown', e2 => { if (e2.target !== inp) e2.preventDefault(); });
 
-      const close = html => { redraw(html); tr.draggable = true; };
+      const close = html => { timeTd.classList.remove('time-open'); redraw(html); tr.draggable = true; };
 
       const save = async () => {
         if (_saving) return;
