@@ -4242,6 +4242,78 @@ function _renderEngChips() {
   });
 }
 
+// ── Description rewrite ───────────────────────────────────────────────────────
+// Built in on purpose: no account, no cost, and the text never leaves the browser.
+const _RW_CAPS  = new Set(['EICR','EIC','RCD','RCBO','MCB','MCCB','SPD','PAT','CP12','LED','EV','CU','DB','SWA','CPC','PME','TT','TN','TNS','TNCS','UK','LL','CCTV','TV','DC','AC','CO','FRA','EPC','PIR','SELV']);
+const _RW_VERBS = 'replace|install|upgrade|fit|test|inspect|repair|investigate|remove|supply|connect|check|rewire|provide|issue|add|move|change|fix|trace|isolate|carry|make|clear|complete|renew|relocate|attend|diagnose|reset|retest|swap|label|certify|survey|quote|reinstate|disconnect|terminate|extend|mount|secure|clean';
+const _rwWords  = s => (s.match(/\S+/g) || []).length;
+
+// One task per line, in normal sentence case. ALL CAPS text is lower-cased except known abbreviations and ratings like B16.
+function _rwCase(item, shout) {
+  let s = item.replace(/\s+/g, ' ').trim();
+  if (shout) {
+    s = s.split(' ').map(tok => {
+      const m = tok.match(/^([^A-Za-z0-9]*)(.*?)([^A-Za-z0-9]*)$/), up = m[2].toUpperCase();
+      let core;
+      if (_RW_CAPS.has(up)) core = up;
+      else if (/\d/.test(m[2])) core = up.replace(/(\d)(MM2?|KW|KVA|M)$/, (_, d, u) => d + { MM: 'mm', MM2: 'mm2', KW: 'kW', KVA: 'kVA', M: 'm' }[u]);
+      else core = m[2].toLowerCase();
+      return m[1] + core + m[3];
+    }).join(' ');
+  }
+  s = s.replace(/\bemerg\b/gi, 'emergency').replace(/\bcerts\b/gi, 'certificates').replace(/\bcert\b/gi, 'certificate');
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+function _rwSentences(raw) {
+  return raw.replace(/\r/g, '')
+    .split('\n').map(l => l.replace(/^\s*(?:[-•*·–]|\d+[.)])\s+/, '')).join('\n')
+    .replace(/\b(St|Rd|No|Mr|Mrs|Ms|Dr)\.\s+/g, '$1\u0001')
+    .split(/\n+|;\s*|\s+[-–—]\s+|(?<=[.!?])\s+(?=[A-Z0-9])/)
+    .map(p => p.replace(/\u0001/g, '. ').replace(/^[\s\-–—]+|[\s.,;:\-–—]+$/g, '').trim())
+    .filter(Boolean);
+}
+
+// A comma list becomes separate tasks; "do this and do that" splits only when both halves are real tasks.
+function _rwTasks(sentence) {
+  let parts = [sentence];
+  if (/,\s/.test(sentence)) {
+    const pieces = sentence.split(/,\s+(?![^(]*\))/).map(p => p.trim()).filter(Boolean);
+    if (pieces.every(p => _rwWords(p) <= 12)) parts = pieces;
+  }
+  const joiner = new RegExp('\\s+(?:&|and)\\s+(?=(?:' + _RW_VERBS + ')\\b)', 'i');
+  const starts = new RegExp('^(?:' + _RW_VERBS + ')\\b', 'i');
+  return parts.flatMap(p => {
+    const bits = p.split(joiner);
+    return bits.length > 1 && bits.every(b => _rwWords(b) >= 2 && starts.test(b)) ? bits : [p];
+  });
+}
+
+// Short text becomes bullet points. Long text becomes a one-line summary paragraph plus bullet points.
+// Returns null if any number would be lost or changed.
+function _rwRewrite(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return '';
+  const letters = text.replace(/[^A-Za-z]/g, '');
+  const shout   = letters.length > 3 && text.replace(/[^A-Z]/g, '').length / letters.length > 0.7;
+  const tidy    = s => _rwCase(s, shout);
+  const bullets = list => list.map(s => '- ' + tidy(s)).join('\n');
+  const sentences = _rwSentences(text);
+  if (!sentences.length) return '';
+  const long = text.length > 240 || _rwWords(text) > 45 || sentences.length >= 5;
+  let out;
+  if (!long) out = bullets(sentences.flatMap(_rwTasks));
+  else if (sentences.length > 1) {
+    const rest = sentences.slice(1).flatMap(_rwTasks);
+    out = tidy(sentences[0]) + '.' + (rest.length ? '\n\n' + bullets(rest) : '');
+  } else {
+    const items = _rwTasks(sentences[0]);
+    out = items.length > 1 ? bullets(items) : tidy(sentences[0]) + '.';
+  }
+  const nums = s => (String(s).match(/\d+/g) || []).sort().join(',');
+  return nums(out) === nums(text) ? out : null;
+}
+
 async function openAddJob() {
   _addJobContactId  = null;
   _addJobPropertyId = null;
@@ -4327,7 +4399,7 @@ async function openAddJob() {
           <div class="aj-fg">
             <div class="aj-fl aj-fl-quick">
               <span>Job Title <span class="aj-req">*</span></span>
-              <span class="aj-quick">
+              <span class="aj-quick aj-quick-title">
                 <button type="button" class="aj-qb">Certificates</button>
                 <button type="button" class="aj-qb">Repair Works</button>
                 <button type="button" class="aj-qb">Quotation Only</button>
@@ -4336,7 +4408,12 @@ async function openAddJob() {
             <input class="inp" id="aj-title" placeholder="e.g. EICR Inspection, Boiler service">
           </div>
           <div class="aj-fg">
-            <div class="aj-fl">Description / Invoice line</div>
+            <div class="aj-fl aj-fl-quick">
+              <span>Description / Invoice line</span>
+              <span class="aj-quick">
+                <button type="button" class="aj-qb" id="aj-rewrite" title="Tidy into bullet points. Long text becomes a short summary plus bullet points">✨ Rewrite</button>
+              </span>
+            </div>
             <textarea class="inp" id="aj-desc" rows="2" placeholder="Details for this job…" style="resize:vertical;min-height:44px"></textarea>
           </div>
           <div class="aj-sec">Certificate types (tick all that apply)</div>
@@ -4476,7 +4553,7 @@ async function openAddJob() {
   document.getElementById('aj-desc').addEventListener('input', _autoDetectCerts);
 
   // Quick title buttons: fill the title like typing it, and show which one is in use
-  const quickBtns = document.querySelectorAll('.aj-qb');
+  const quickBtns = document.querySelectorAll('.aj-quick-title .aj-qb');
   const markQuick = () => {
     const v = document.getElementById('aj-title').value.trim();
     quickBtns.forEach(b => b.classList.toggle('on', b.textContent === v));
@@ -4488,6 +4565,26 @@ async function openAddJob() {
     t.dispatchEvent(new Event('input', { bubbles: true }));
     t.focus();
   }));
+
+  // Rewrite button on the description: one click tidies it, the same button then undoes it
+  const rwBtn = document.getElementById('aj-rewrite'), descEl = document.getElementById('aj-desc');
+  let rwOriginal = null, rwSelf = false;
+  const rwReset = () => { rwOriginal = null; rwBtn.textContent = '✨ Rewrite'; };
+  const rwFlash = msg => { rwBtn.textContent = msg; setTimeout(() => { if (rwOriginal === null) rwBtn.textContent = '✨ Rewrite'; }, 1800); };
+  const rwSet   = v => {
+    rwSelf = true; descEl.value = v; descEl.dispatchEvent(new Event('input', { bubbles: true })); rwSelf = false;
+    descEl.style.height = 'auto'; descEl.style.height = Math.min(descEl.scrollHeight + 2, 280) + 'px';
+  };
+  descEl.addEventListener('input', () => { if (!rwSelf && rwOriginal !== null) rwReset(); });
+  rwBtn.addEventListener('click', () => {
+    if (rwOriginal !== null) { rwSet(rwOriginal); rwReset(); return; }
+    const before = descEl.value;
+    if (!before.trim()) { rwFlash('Type the details first'); descEl.focus(); return; }
+    const after = _rwRewrite(before);
+    if (after === null) { rwFlash('Could not tidy safely'); return; }
+    if (after === before.trim()) { rwFlash('Already tidy'); return; }
+    rwOriginal = before; rwSet(after); rwBtn.textContent = '↶ Undo';
+  });
 
   const pcBtn    = document.getElementById('aj-pc-btn');
   const pcInp    = document.getElementById('aj-pc');
