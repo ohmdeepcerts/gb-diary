@@ -167,6 +167,7 @@ function _autoDetectCerts() {
       if (!_addJobCertTypes.has(cid)) { _addJobCertTypes.add(cid); el.classList.add('on'); }
     }
   });
+  if (_ajMoreSync) _ajMoreSync(true); // a type behind "More" may just have been ticked
 }
 
 function _openCertKwModal() {
@@ -4135,6 +4136,10 @@ let _contactSearchTmr = null;
 let _jobOptions       = null;
 let _addJobCertTypes  = new Set();   // checked cert type IDs
 let _addJobEngineers  = [];          // [{id, name}] multi-engineer
+// Certificate types most jobs use, shown first and in this order: EICR, Gas, Fire alarm, Emergency lighting, D.EIC.
+// Matched on id and name so it still works if the list comes from the built-in fallback. The rest sit behind "More".
+const _AJ_COMMON_CERTS = [/\beicr\b/, /\bgas\b/, /fire.?alarm/, /emerg/, /d[._ -]?eic/];
+let _ajMoreSync = null;              // refreshes the "More" button; set while the Add Job form is open
 
 async function _loadJobOptions() {
   if (_jobOptions) return _jobOptions;
@@ -4185,6 +4190,10 @@ function _injectAddJobCSS() {
     .aj-cbx{width:13px;height:13px;border-radius:3px;border:1.5px solid var(--text3);display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:9px;color:transparent;transition:all .1s}
     .aj-cert.on .aj-cbx{background:var(--red);border-color:var(--red);color:#fff}
     .aj-ct{font-size:11px;color:var(--text2);line-height:1.2}
+    .aj-more-item{display:none}
+    .aj-more-open .aj-more-item{display:flex}
+    .aj-more-btn{font-family:inherit;font-size:11px;font-weight:600;padding:5px 7px;border-radius:6px;border:1px dashed var(--border);background:transparent;color:var(--text2);cursor:pointer;text-align:left}
+    .aj-more-btn:hover{border-color:var(--red);color:var(--red)}
     .aj-chips{display:flex;flex-wrap:wrap;gap:4px;min-height:0}
     .aj-chip{display:inline-flex;align-items:center;gap:4px;background:var(--bg4);border:1px solid var(--border);border-radius:20px;padding:3px 8px 3px 6px;font-size:11px;color:var(--text2)}
     .aj-chip-x{background:none;border:none;cursor:pointer;color:var(--text3);padding:0 1px;font-size:13px;line-height:1;display:flex;align-items:center}
@@ -4535,7 +4544,10 @@ async function openAddJob() {
 
   // Cert type checkboxes
   const cgEl = document.getElementById('aj-cert-grid');
-  cgEl.innerHTML = certTypes.map(ct =>
+  const certRank = ct => _AJ_COMMON_CERTS.findIndex(re => re.test((ct.id + ' ' + ct.name).toLowerCase()));
+  const common   = certTypes.filter(ct => certRank(ct) >= 0).sort((a, b) => certRank(a) - certRank(b));
+  const others   = certTypes.filter(ct => certRank(ct) < 0);
+  cgEl.innerHTML = [...common, ...others].map(ct =>
     `<div class="aj-cert" data-id="${esc(String(ct.id))}"><div class="aj-cbx">✓</div><div class="aj-ct">${esc(ct.name)}</div></div>`
   ).join('');
   cgEl.querySelectorAll('.aj-cert').forEach(el => {
@@ -4545,6 +4557,26 @@ async function openAddJob() {
       else                           { _addJobCertTypes.add(cid);    el.classList.add('on'); }
     });
   });
+  // Only the common types show at first; "More" opens the rest, and opens by itself if one gets ticked automatically
+  _ajMoreSync = null;
+  if (common.length && others.length) {
+    const hidden = new Set(others.map(ct => String(ct.id)));
+    const items  = [...cgEl.querySelectorAll('.aj-cert')].filter(el => hidden.has(el.dataset.id));
+    items.forEach(el => el.classList.add('aj-more-item'));
+    const moreBtn = document.createElement('button');
+    moreBtn.type = 'button';
+    moreBtn.className = 'aj-more-btn';
+    items[0].before(moreBtn);
+    let open = false;
+    _ajMoreSync = reveal => {
+      const ticked = others.filter(ct => _addJobCertTypes.has(String(ct.id))).length;
+      if (reveal && ticked) open = true;
+      cgEl.classList.toggle('aj-more-open', open);
+      moreBtn.textContent = open ? 'Fewer ▴' : (ticked ? `More (${ticked} ticked) ▾` : 'More ▾');
+    };
+    moreBtn.addEventListener('click', () => { open = !open; _ajMoreSync(false); });
+    _ajMoreSync(false);
+  }
 
   document.getElementById('btn-add-cancel').addEventListener('click', closeAddJob);
   document.getElementById('btn-add-save').addEventListener('click', saveJob);
