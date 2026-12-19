@@ -4162,6 +4162,11 @@ function _injectAddJobCSS() {
     .aj-fg{display:flex;flex-direction:column;gap:3px;flex:1;min-width:0}
     .aj-fl{font-size:10px;font-weight:600;color:var(--text3);text-transform:uppercase;letter-spacing:.05em}
     .aj-req{color:var(--red)}
+    .aj-fl-quick{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+    .aj-quick{display:flex;gap:4px;flex-wrap:wrap}
+    .aj-qb{font-family:inherit;font-size:10px;font-weight:600;text-transform:none;letter-spacing:0;padding:2px 9px;border:1px solid var(--border);border-radius:10px;background:var(--bg3);color:var(--text2);cursor:pointer}
+    .aj-qb:hover{border-color:var(--red);color:var(--red)}
+    .aj-qb.on{background:var(--red);border-color:var(--red);color:#fff}
     .aj-sel-wrap{background:var(--bg3);border:1px solid var(--border);border-radius:8px;padding:8px 12px;display:flex;align-items:center;justify-content:space-between;gap:8px}
     .aj-sel-nm{font-size:12.5px;font-weight:600;color:var(--text1)}
     .aj-sel-sb{font-size:11px;color:var(--text2)}
@@ -4320,7 +4325,14 @@ async function openAddJob() {
             </div>
           </div>
           <div class="aj-fg">
-            <div class="aj-fl">Job Title <span class="aj-req">*</span></div>
+            <div class="aj-fl aj-fl-quick">
+              <span>Job Title <span class="aj-req">*</span></span>
+              <span class="aj-quick">
+                <button type="button" class="aj-qb">Certificates</button>
+                <button type="button" class="aj-qb">Repair Works</button>
+                <button type="button" class="aj-qb">Quotation Only</button>
+              </span>
+            </div>
             <input class="inp" id="aj-title" placeholder="e.g. EICR Inspection, Boiler service">
           </div>
           <div class="aj-fg">
@@ -4462,6 +4474,20 @@ async function openAddJob() {
 
   document.getElementById('aj-title').addEventListener('input', _autoDetectCerts);
   document.getElementById('aj-desc').addEventListener('input', _autoDetectCerts);
+
+  // Quick title buttons: fill the title like typing it, and show which one is in use
+  const quickBtns = document.querySelectorAll('.aj-qb');
+  const markQuick = () => {
+    const v = document.getElementById('aj-title').value.trim();
+    quickBtns.forEach(b => b.classList.toggle('on', b.textContent === v));
+  };
+  document.getElementById('aj-title').addEventListener('input', markQuick);
+  quickBtns.forEach(b => b.addEventListener('click', () => {
+    const t = document.getElementById('aj-title');
+    t.value = b.textContent;
+    t.dispatchEvent(new Event('input', { bubbles: true }));
+    t.focus();
+  }));
 
   const pcBtn    = document.getElementById('aj-pc-btn');
   const pcInp    = document.getElementById('aj-pc');
