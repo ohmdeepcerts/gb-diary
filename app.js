@@ -1068,13 +1068,13 @@ function openSettingsModal(startTab) {
   overlay.addEventListener('click', e => { if (e.target === overlay) overlay.remove(); });
 
   const modal = document.createElement('div');
-  modal.style.cssText = 'background:var(--bg1);border:1px solid var(--border);border-radius:12px;width:500px;max-width:96vw;max-height:88vh;overflow-y:auto;box-shadow:0 8px 40px rgba(0,0,0,.3)';
+  modal.style.cssText = 'background:var(--bg2);border:1px solid var(--border);border-radius:12px;width:500px;max-width:96vw;max-height:88vh;overflow-y:auto;box-shadow:0 8px 40px rgba(0,0,0,.3)';
 
   function renderModal() {
     const tpls = getColorTemplates();
     const tabBtn = (id, label) => `<button class="_sm_tab" data-t="${id}" style="padding:9px 14px;border:none;background:none;cursor:pointer;font-size:12px;font-weight:${curTab === id ? 700 : 500};color:${curTab === id ? 'var(--text)' : 'var(--text2)'};border-bottom:2px solid ${curTab === id ? 'var(--red)' : 'transparent'};margin-bottom:-1px">${label}</button>`;
     modal.innerHTML = `
-      <div style="display:flex;align-items:center;justify-content:space-between;padding:16px 20px;border-bottom:1px solid var(--border);position:sticky;top:0;background:var(--bg1);z-index:1">
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:16px 20px;border-bottom:1px solid var(--border);position:sticky;top:0;background:var(--bg2);z-index:1">
         <span style="font-size:15px;font-weight:700">⚙ Settings</span>
         <button id="_sm_x" style="background:none;border:none;font-size:18px;cursor:pointer;color:var(--text);line-height:1">✕</button>
       </div>
@@ -1123,17 +1123,17 @@ function openSettingsModal(startTab) {
         <div style="display:flex;flex-direction:column;gap:8px">
           <div style="display:flex;align-items:center;gap:8px">
             <label style="font-size:11px;width:70px;color:var(--text2)">Name</label>
-            <input id="_ef_name" value="${esc(t.name)}" placeholder="e.g. Important" style="flex:1;padding:5px 8px;border-radius:5px;border:1px solid var(--border);background:var(--bg1);color:var(--text);font-size:12px">
+            <input id="_ef_name" value="${esc(t.name)}" placeholder="e.g. Important" style="flex:1;padding:5px 8px;border-radius:5px;border:1px solid var(--border);background:var(--bg3);color:var(--text);font-size:12px">
           </div>
           <div style="display:flex;align-items:center;gap:8px">
             <label style="font-size:11px;width:70px;color:var(--text2)">Background</label>
             <input type="color" id="_ef_bg" value="${t.bg}" style="width:38px;height:28px;padding:1px;border-radius:4px;border:1px solid var(--border);cursor:pointer">
-            <input id="_ef_bg_h" value="${t.bg}" maxlength="7" style="width:76px;padding:5px 8px;border-radius:5px;border:1px solid var(--border);background:var(--bg1);color:var(--text);font-size:12px;font-family:monospace">
+            <input id="_ef_bg_h" value="${t.bg}" maxlength="7" style="width:76px;padding:5px 8px;border-radius:5px;border:1px solid var(--border);background:var(--bg3);color:var(--text);font-size:12px;font-family:monospace">
           </div>
           <div style="display:flex;align-items:center;gap:8px">
             <label style="font-size:11px;width:70px;color:var(--text2)">Text colour</label>
             <input type="color" id="_ef_tc" value="${t.text}" style="width:38px;height:28px;padding:1px;border-radius:4px;border:1px solid var(--border);cursor:pointer">
-            <input id="_ef_tc_h" value="${t.text}" maxlength="7" style="width:76px;padding:5px 8px;border-radius:5px;border:1px solid var(--border);background:var(--bg1);color:var(--text);font-size:12px;font-family:monospace">
+            <input id="_ef_tc_h" value="${t.text}" maxlength="7" style="width:76px;padding:5px 8px;border-radius:5px;border:1px solid var(--border);background:var(--bg3);color:var(--text);font-size:12px;font-family:monospace">
           </div>
           <div id="_ef_prev" style="padding:7px 12px;border-radius:6px;font-size:13px;font-weight:600;background:${t.bg};color:${t.text}">Preview text</div>
         </div>
@@ -1175,7 +1175,7 @@ function _renderApiKeysTab(box) {
     <div style="font-size:11px;color:var(--text2);margin-bottom:12px;line-height:1.5">Powers ✨ Rewrite on Add Job and the ✨ AI buttons on quotations. Get a free key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" style="color:var(--red)">aistudio.google.com/apikey</a>. It is kept on this device only, so add it once on each phone or computer.</div>
     <div id="_api_state" style="font-size:12px;font-weight:600;margin-bottom:8px"></div>
     <div style="display:flex;gap:6px">
-      <input id="_api_in" type="text" autocomplete="off" spellcheck="false" placeholder="Paste your Gemini API key here" style="flex:1;min-width:0;padding:7px 10px;border-radius:6px;border:1px solid var(--border);background:var(--bg1);color:var(--text);font-size:12px;font-family:monospace;-webkit-text-security:disc">
+      <input id="_api_in" type="text" autocomplete="off" spellcheck="false" placeholder="Paste your Gemini API key here" style="flex:1;min-width:0;padding:7px 10px;border-radius:6px;border:1px solid var(--border);background:var(--bg3);color:var(--text);font-size:12px;font-family:monospace;-webkit-text-security:disc">
       <button id="_api_save" style="padding:7px 18px;border-radius:6px;border:none;background:var(--red);color:#fff;cursor:pointer;font-size:12px;font-weight:700">Save</button>
     </div>
     <div style="display:flex;gap:6px;margin-top:8px">
@@ -4554,7 +4554,7 @@ async function openAddJob() {
             </div>
             <textarea class="inp" id="aj-desc" rows="2" placeholder="Details for this job…" style="resize:vertical;min-height:44px"></textarea>
             <div class="aj-aikey" id="aj-aikey" style="display:none">
-              <span>Paste your Gemini key once to switch on AI rewrite (or add it under ⚙ Settings → API keys). It stays on this device.</span>
+              <span>Paste your Gemini key once to switch on AI rewrite (or add it under ⚙ Settings at the bottom right). It stays on this device.</span>
               <div class="aj-aikey-row">
                 <input id="aj-aikey-in" class="inp" type="text" autocomplete="off" spellcheck="false" placeholder="Gemini API key">
                 <button type="button" class="aj-qb" id="aj-aikey-save">Save</button>

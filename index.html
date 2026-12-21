@@ -121,6 +121,13 @@
   }
   .btn-add:hover { background: var(--red-dark); }
 
+  /* Settings button in the bottom bar of the Month, Week and Day views (the header is already full) */
+  .app-settings-btn {
+    background: none; border: 1px solid var(--border); color: var(--text2); border-radius: 4px;
+    padding: 1px 9px; margin-left: 10px; font-size: 11px; font-weight: 700; cursor: pointer; white-space: nowrap;
+  }
+  .app-settings-btn:hover { border-color: var(--red); color: var(--red); }
+
   /* ── STATUS BAR ── */
   .status-bar {
     padding: 4px 12px; border-top: 1px solid var(--border);
@@ -919,7 +926,6 @@
     <span class="wc-badge" id="wc-badge-w" title="Jobs waiting for certificate upload"></span>
     <button class="btn-icon gs-open-btn" title="Search jobs">🔍</button>
     <button class="btn-add" id="week-add">+ Add Job</button>
-    <button class="btn-icon app-settings-btn" title="Settings: API keys, row colours" style="font-size:11px;font-weight:700;white-space:nowrap">⚙ Settings</button>
     <button class="btn-icon cert-kw-open-btn" title="Cert keyword settings">⚙</button>
     <button class="btn-icon" id="week-refresh" title="Refresh">↻</button>
     <button class="btn-icon" id="week-theme" title="Toggle theme">🌙</button>
@@ -936,6 +942,7 @@
     <span class="live-label">Live</span>
     <span class="live-cd">(<span id="live-cd-w">20s</span>)</span>
     <span id="uname-w" style="color:var(--text2);margin-left:8px"></span>
+    <button class="app-settings-btn" title="Settings: API keys, row colours">⚙ Settings</button>
   </div>
 </div>
 
@@ -965,7 +972,6 @@
     <span class="wc-badge" id="wc-badge-d" title="Jobs waiting for certificate upload"></span>
     <button class="btn-icon gs-open-btn" title="Search jobs">🔍</button>
     <button class="btn-add" id="day-add">+ Add Job</button>
-    <button class="btn-icon app-settings-btn" title="Settings: API keys, row colours" style="font-size:11px;font-weight:700;white-space:nowrap">⚙ Settings</button>
     <button class="btn-icon cert-kw-open-btn" title="Cert keyword settings">⚙</button>
     <button class="btn-icon" id="day-refresh" title="Refresh">↻</button>
     <button class="btn-icon" id="day-theme" title="Toggle theme">🌙</button>
@@ -985,6 +991,7 @@
     <span class="live-label">Live</span>
     <span class="live-cd">(<span id="live-cd-d">20s</span>)</span>
     <span id="uname-d" style="color:var(--text2);margin-left:8px"></span>
+    <button class="app-settings-btn" title="Settings: API keys, row colours">⚙ Settings</button>
   </div>
 </div>
 
@@ -1013,7 +1020,6 @@
     <span class="wc-badge" id="wc-badge-m" title="Jobs waiting for certificate upload"></span>
     <button class="btn-icon gs-open-btn" title="Search jobs">🔍</button>
     <button class="btn-add" id="month-add">+ Add Job</button>
-    <button class="btn-icon app-settings-btn" title="Settings: API keys, row colours" style="font-size:11px;font-weight:700;white-space:nowrap">⚙ Settings</button>
     <button class="btn-icon cert-kw-open-btn" title="Cert keyword settings">⚙</button>
     <button class="btn-icon" id="month-refresh" title="Refresh">↻</button>
     <button class="btn-icon" id="month-theme" title="Toggle theme">🌙</button>
@@ -1030,6 +1036,7 @@
     <span class="live-label">Live</span>
     <span class="live-cd">(<span id="live-cd-m">20s</span>)</span>
     <span id="uname-m" style="color:var(--text2);margin-left:8px"></span>
+    <button class="app-settings-btn" title="Settings: API keys, row colours">⚙ Settings</button>
   </div>
 </div>
 
@@ -1285,7 +1292,7 @@
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
-<script src="app.js?v=20261221c"></script>
+<script src="app.js?v=20261221d"></script>
 <span id="email-sync-pill"></span>
 </body>
 </html>
