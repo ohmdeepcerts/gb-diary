@@ -3093,22 +3093,64 @@ function _qbRefreshPhotoBadges() {
   });
 }
 
+// The portal's real quotation statuses are draft / sent / accepted / declined / superseded
+const _QB_STATUS = {
+  draft:      { label: 'Draft',                color: '#6B7280' },
+  sent:       { label: 'Sent to client',       color: '#F59E0B' },
+  accepted:   { label: 'Accepted',             color: '#16a34a' },
+  declined:   { label: 'Declined',             color: '#ef4444' },
+  superseded: { label: 'Superseded',           color: '#6B7280' },
+};
+function _qbStatusInfo(st) {
+  return _QB_STATUS[st] || { label: st ? st.charAt(0).toUpperCase() + st.slice(1) : '', color: '#6B7280' };
+}
+
+function _qbRenderTitle() {
+  const _titleEl = document.getElementById('qb-title');
+  if (!_titleEl) return;
+  const job = _qbJobData?.job || {};
+  const qNo = _qbQuotation?.quote_no || '';
+  const qSt = _qbQuotation?.status   || '';
+  const si  = _qbStatusInfo(qSt);
+  _titleEl.innerHTML = `Build Quotation${qNo ? ' · ' + esc(qNo) : ''}`
+    + (qSt ? ` <span style="font-size:10px;font-weight:700;padding:2px 7px;border-radius:3px;background:${si.color}22;color:${si.color};border:1px solid ${si.color}44">${esc(si.label)}</span>` : '')
+    + ` <span style="font-weight:400;color:var(--text2)">— ${esc(job.job_no || '')}</span>`;
+}
+
+// Re-read this job's quotations from the portal so what is on screen is what was really saved.
+// (After a save the screen used to keep the old copy, so switching quote tabs showed the old lines and note.)
+async function _qbReloadQuotations(preferId) {
+  const list = await trpcQuery('quotations.listForJob', { jobId: _qbJobId });
+  _qbAllQuotations = list || [];
+  let idx = preferId ? _qbAllQuotations.findIndex(q => q.id === preferId) : -1;
+  if (idx < 0) idx = Math.max(0, _qbAllQuotations.findIndex(q => q.can_edit !== false));
+  _qbQuotationIdx = idx;
+  _qbQuotation    = _qbAllQuotations[idx] ?? null;
+  _qbLines        = _qbQuotation
+    ? _qbQuotation.lines.map(l => ({ ...l }))
+    : [{ position: 1, description: '', qty: 1, unit_price: 0 }];
+}
+
+let _qbFlash = null;   // a message to show in the editor after it is rebuilt (e.g. "saved")
+// Rebuild just the quotation editor (keeps the notes and photos panels where they are)
+function _qbRefreshEditor(flash) {
+  _qbFlash = flash || null;
+  _qbActiveDesc = null;
+  const content = document.getElementById('qb-content');
+  const old = content?.querySelector('.qb-editor');
+  if (old) content.replaceChild(_qbBuildEditorPanel(), old);
+  _qbRenderTitle();
+  _qbUpdateTotals();
+}
+
 function _renderQB() {
   const content = document.getElementById('qb-content');
   content.innerHTML = '';
-  const job = _qbJobData?.job || {};
-  const _titleEl = document.getElementById('qb-title');
-  if (_titleEl) {
-    const qNo = _qbQuotation?.quote_no || '';
-    const qSt = _qbQuotation?.status   || '';
-    const stColors = { pending:'#F59E0B', approved:'#16a34a', declined:'#ef4444' };
-    _titleEl.innerHTML = `Build Quotation${qNo ? ' · ' + esc(qNo) : ''}`
-      + (qSt ? ` <span style="font-size:10px;font-weight:700;padding:2px 7px;border-radius:3px;background:${stColors[qSt]||'#6B7280'}22;color:${stColors[qSt]||'#6B7280'};border:1px solid ${stColors[qSt]||'#6B7280'}44">${esc(qSt.charAt(0).toUpperCase()+qSt.slice(1))}</span>` : '')
-      + ` <span style="font-weight:400;color:var(--text2)">— ${esc(job.job_no || '')}</span>`;
-  }
+  _qbRenderTitle();
   content.appendChild(_qbBuildActivityPanel());
   content.appendChild(_qbBuildPhotosPanel());
   content.appendChild(_qbBuildEditorPanel());
+  _qbUpdateTotals();   // the totals box only exists once the panel is on the page, so fill it in now
 }
 
 function _qbBuildActivityPanel() {
@@ -3122,6 +3164,7 @@ function _qbBuildActivityPanel() {
   const addr   = jobAddr(job);
   const cust   = jobCustomer(job);
   const notes  = job.notes || '';
+  const desc   = job.description || '';   // the job's own details live in Description; "notes" is usually empty
   const access = jobAccess(job);
 
   const info = document.createElement('div');
@@ -3129,7 +3172,8 @@ function _qbBuildActivityPanel() {
   info.innerHTML = [
     cust   && `<div class="qb-info-row"><b>Client:</b> ${esc(cust)}</div>`,
     addr   && `<div class="qb-info-row"><b>Address:</b> ${esc(addr)}</div>`,
-    notes  && `<div class="qb-info-row"><b>Notes:</b> ${esc(notes)}</div>`,
+    desc   && `<div class="qb-info-row" style="white-space:pre-wrap"><b>Job details:</b> ${esc(desc)}</div>`,
+    notes  && notes !== desc && `<div class="qb-info-row" style="white-space:pre-wrap"><b>Notes:</b> ${esc(notes)}</div>`,
     access && `<div class="qb-info-row"><b>Access:</b> ${esc(access)}</div>`,
   ].filter(Boolean).join('');
   panel.appendChild(info);
@@ -3208,9 +3252,9 @@ function _qbBuildActivityPanel() {
     applyActFilter(); // set initial state
   }
 
-  // Add Note form
+  // Add Note form (sits at the top, under the job details, so it is not lost below a long activity list)
   const noteSep = document.createElement('div');
-  noteSep.style.cssText = 'border-top:1px solid var(--border);margin-top:12px;padding-top:10px';
+  noteSep.style.cssText = 'border-bottom:1px solid var(--border);margin:10px 0 12px;padding-bottom:10px';
   const noteSubHdr = document.createElement('div');
   noteSubHdr.className = 'qb-sub-title';
   noteSubHdr.textContent = 'Add Note';
@@ -3241,7 +3285,7 @@ function _qbBuildActivityPanel() {
   noteSep.appendChild(noteSubHdr);
   noteSep.appendChild(noteArea);
   noteSep.appendChild(noteAddBtn);
-  panel.appendChild(noteSep);
+  panel.insertBefore(noteSep, info.nextSibling);
 
   return panel;
 }
@@ -3481,8 +3525,8 @@ function _qbBuildEditorPanel() {
       const tab = document.createElement('button');
       tab.className = 'qb-quote-tab' + (i === _qbQuotationIdx ? ' active' : '');
       tab.textContent = q.quote_no || `Quote ${i+1}`;
-      const stColor = { pending:'#F59E0B', approved:'#16a34a', declined:'#ef4444' }[q.status] || 'var(--text3)';
-      tab.style.borderBottomColor = stColor;
+      tab.style.borderBottomColor = _qbStatusInfo(q.status).color;
+      tab.title = _qbStatusInfo(q.status).label;
       tab.addEventListener('click', () => {
         if (i === _qbQuotationIdx) return;
         _qbQuotationIdx = i;
@@ -3497,7 +3541,7 @@ function _qbBuildEditorPanel() {
 
   const _approvalSt   = quot?.status || '';
   const _approvalPill = _approvalSt
-    ? ` <span class="qb-status-pill qb-status-${_approvalSt}">${esc(_approvalSt.charAt(0).toUpperCase()+_approvalSt.slice(1))}</span>`
+    ? ` <span class="qb-status-pill qb-status-${_approvalSt}">${esc(_qbStatusInfo(_approvalSt).label)}</span>`
     : '';
 
   panel.insertAdjacentHTML('beforeend', `
@@ -3515,12 +3559,12 @@ function _qbBuildEditorPanel() {
   // Cover message
   const msgLabel = document.createElement('div');
   msgLabel.className = 'qb-field-label';
-  msgLabel.textContent = 'Cover message (optional)';
+  msgLabel.textContent = 'Note to the client (optional)';
   const msgArea = document.createElement('textarea');
   msgArea.id = 'qb-message';
   msgArea.className = 'qb-textarea';
   msgArea.rows = 3;
-  msgArea.placeholder = 'Thank you for the opportunity to quote for this work…';
+  msgArea.placeholder = 'Anything the client should know — access, timing, what is not included. Shown on the quotation. Empty = no note.';
   msgArea.value = quot?.message || '';
   msgArea.addEventListener('focus', () => _qbSetActiveDesc(msgArea));
   panel.appendChild(msgLabel);
@@ -3570,10 +3614,14 @@ function _qbBuildEditorPanel() {
         setStatus('Now click a photo in the Photos panel to insert its reference here');
       });
 
+      // the description box grows with its text (up to a limit) so a long line is not hidden behind a tiny scroll box
+      const grow = () => { desc.style.height = 'auto'; desc.style.height = Math.min(Math.max(desc.scrollHeight + 2, 64), 280) + 'px'; };
+      requestAnimationFrame(grow);
       const sync = () => {
         _qbLines[i] = { ..._qbLines[i], description: desc.value, qty: Number(qty.value) || 1, unit_price: Number(price.value) || 0 };
         total.textContent = `£${(_qbLines[i].qty * _qbLines[i].unit_price).toFixed(2)}`;
         _qbUpdateTotals();
+        grow();
       };
       desc.addEventListener('input', sync);
       qty.addEventListener('input', sync);
@@ -3690,34 +3738,37 @@ function _qbBuildEditorPanel() {
     qbStatus.style.display = 'none';
     try {
       const vatR    = Number(document.getElementById('qb-vat')?.value ?? 0);
-      const msg     = document.getElementById('qb-message')?.value?.trim() || null;
+      const msg     = (document.getElementById('qb-message')?.value || '').trim();
       const payload = lines.map((l, i) => ({
         position: i + 1, description: l.description,
         qty: Number(l.qty) || 1, unitPrice: Number(l.unit_price) || 0,
       }));
       let result;
       if (_qbQuotation) {
+        // an empty note is sent as null so it really is removed (leaving it out kept the old note)
         result = await trpcMutate('quotations.update', {
           id: _qbQuotation.id, lines: payload, vatRate: vatR,
-          ...(msg != null ? { message: msg } : {}),
+          message: msg || null,
         });
       } else {
+        // same as the portal's own form: the job brings its client and property with it
         result = await trpcMutate('quotations.create', {
           jobId: _qbJobId,
-          ...(job.contact_id  ? { contactId:  job.contact_id  } : {}),
-          ...(job.property_id ? { propertyId: job.property_id } : {}),
           lines: payload, vatRate: vatR,
-          ...(msg != null ? { message: msg } : {}),
+          ...(msg ? { message: msg } : {}),
         });
-        _qbQuotation     = result;
-        _qbAllQuotations = [result];
-        _qbQuotationIdx  = 0;
-        const _nt = document.getElementById('qb-title');
-        if (_nt) _nt.innerHTML = `Build Quotation${result?.quote_no ? ' · ' + esc(result.quote_no) : ''} <span style="font-weight:400;color:var(--text2)">— ${esc(job.job_no || '')}</span>`;
       }
-      showQbStatus(`✓ Quotation ${result?.quote_no || ''} saved · ${now()}`, true);
-      saveBtn.textContent = '✓ Saved!';
-      setTimeout(() => { saveBtn.disabled = false; saveBtn.textContent = '💾 Save to Portal'; }, 2000);
+      const savedId = result?.id || _qbQuotation?.id || null;
+      // Show what the portal now holds (number, status, lines, note), not what was on screen before the save
+      let reloaded = true;
+      try { await _qbReloadQuotations(savedId); }
+      catch (_) {
+        reloaded = false;
+        if (_qbQuotation) { _qbQuotation.message = msg || null; _qbQuotation.vat_rate = vatR; _qbQuotation.lines = _qbLines.map(l => ({ ...l })); }
+      }
+      const savedNo = _qbQuotation?.quote_no || result?.quote_no || result?.quoteNo || '';
+      _qbRefreshEditor({ msg: `✓ Quotation ${savedNo} saved${reloaded ? '' : ' (could not re-read it to double-check)'} · ${now()}`, ok: true });
+      return;
     } catch(e) {
       saveBtn.disabled = false; saveBtn.textContent = '💾 Save to Portal';
       showQbStatus('Save failed: ' + e.message, false);
@@ -3802,33 +3853,41 @@ function _qbBuildEditorPanel() {
   if (_qbQuotation?.id) {
     const sendRow = document.createElement('div');
     sendRow.style.cssText = 'margin-top:6px';
-    const sendBtn = document.createElement('button');
-    sendBtn.className = 'jd-btn';
-    sendBtn.style.cssText = 'width:100%;background:rgba(99,102,241,.09);color:#6366f1;border-color:rgba(99,102,241,.35)';
     const _qSt = _qbQuotation?.status || '';
-    sendBtn.textContent = _qSt === 'pending' ? '📧 Re-send to Client' : _qSt === 'approved' ? '✓ Approved — Re-send?' : '📧 Send to Client';
-    sendBtn.addEventListener('click', async () => {
-      if (!confirm(`Send quotation to ${cust || 'the client'}?\n\nThey will receive an email with an approval link.`)) return;
-      sendBtn.disabled = true; sendBtn.textContent = 'Sending…';
-      try {
-        await trpcMutate('quotations.send', { id: _qbQuotation.id });
-        sendBtn.textContent = '✓ Sent to client';
-        setStatus('Quotation sent to client ✓');
-        _qbQuotation.status = 'pending';
-        const _nt = document.getElementById('qb-title');
-        if (_nt) {
-          const qNo = _qbQuotation.quote_no || '';
-          _nt.innerHTML = `Build Quotation${qNo?' · '+esc(qNo):''} <span style="font-size:10px;font-weight:700;padding:2px 7px;border-radius:3px;background:#F59E0B22;color:#F59E0B;border:1px solid #F59E0B44">Pending</span> <span style="font-weight:400;color:var(--text2)">— ${esc(job.job_no||'')}</span>`;
+    if (_qbQuotation.can_edit === false || ['accepted', 'declined', 'superseded'].includes(_qSt)) {
+      // The portal only sends a draft (or re-sends one still waiting). An answered or replaced quote is changed there.
+      const note = document.createElement('div');
+      note.style.cssText = 'font-size:11px;color:var(--text2);padding:6px 8px;border-radius:5px;background:var(--bg3);border:1px solid var(--border)';
+      note.textContent = `${_qbStatusInfo(_qSt).label} — this quotation cannot be edited or sent from here. Reopen it in the portal (Quotations) if it needs changing.`;
+      sendRow.appendChild(note);
+      saveBtn.disabled = true; saveBtn.title = 'This quotation can no longer be edited';
+    } else {
+      const sendBtn = document.createElement('button');
+      sendBtn.className = 'jd-btn';
+      sendBtn.style.cssText = 'width:100%;background:rgba(99,102,241,.09);color:#6366f1;border-color:rgba(99,102,241,.35)';
+      sendBtn.textContent = _qSt === 'sent' ? '📧 Send again to client portal' : '📧 Send to client portal';
+      sendBtn.addEventListener('click', async () => {
+        const who = cust || 'the client';
+        if (!confirm(_qSt === 'sent'
+          ? `${_qbQuotation.quote_no || 'This quotation'} is already on ${who}'s portal. Send it again?`
+          : `Send ${_qbQuotation.quote_no || 'this quotation'} to ${who}'s client portal?\n\nIt appears there for them to read and answer. Save any changes first.`)) return;
+        sendBtn.disabled = true; sendBtn.textContent = 'Sending…';
+        try {
+          await trpcMutate('quotations.send', { id: _qbQuotation.id });
+          try { await _qbReloadQuotations(_qbQuotation.id); } catch (_) { _qbQuotation.status = 'sent'; }
+          _qbRefreshEditor({ msg: `✓ ${_qbQuotation?.quote_no || 'Quotation'} sent to the client portal · ${now()}`, ok: true });
+        } catch(e) {
+          sendBtn.disabled = false;
+          sendBtn.textContent = _qSt === 'sent' ? '📧 Send again to client portal' : '📧 Send to client portal';
+          showQbStatus('Send failed: ' + e.message, false);
         }
-      } catch(e) {
-        sendBtn.disabled = false;
-        sendBtn.textContent = '📧 Send to Client';
-        setStatus('Send failed: ' + e.message, false);
-      }
-    });
-    sendRow.appendChild(sendBtn);
+      });
+      sendRow.appendChild(sendBtn);
+    }
     panel.appendChild(sendRow);
   }
+
+  if (_qbFlash) { showQbStatus(_qbFlash.msg, _qbFlash.ok); _qbFlash = null; }
 
   // Gemini key input
   const aiRow = document.createElement('div');
@@ -3836,8 +3895,8 @@ function _qbBuildEditorPanel() {
   aiRow.innerHTML = `
     <div style="font-size:11px;font-weight:600;color:#7c3aed;margin-bottom:5px">✨ Gemini AI Key</div>
     <div style="display:flex;gap:6px;align-items:center">
-      <input id="qb-gemini-key-input" type="text" placeholder="Paste your Gemini API key here…"
-        style="flex:1;font-size:11px;padding:4px 7px;border:1px solid var(--border);border-radius:4px;background:var(--bg);color:var(--text1);font-family:monospace">
+      <input id="qb-gemini-key-input" type="text" autocomplete="off" spellcheck="false" placeholder="Paste your Gemini API key here…"
+        style="flex:1;font-size:11px;padding:4px 7px;border:1px solid var(--border);border-radius:4px;background:var(--bg3);color:var(--text);font-family:monospace;-webkit-text-security:disc">
       <button id="qb-gemini-key-save" class="jd-btn" style="font-size:11px;padding:4px 10px;white-space:nowrap;flex-shrink:0">Save</button>
     </div>
     <div id="qb-ai-key-status" style="font-size:10px;color:var(--text3);margin-top:3px">Get a free key at aistudio.google.com/apikey</div>`;
