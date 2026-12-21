@@ -24,9 +24,11 @@
   body {
     width: 100vw; height: 100dvh;
     background: var(--bg); color: var(--text);
-    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    font-family: Calibri, Carlito, 'Segoe UI', sans-serif;   /* Calibri; Carlito is the same shape on Mac/Linux/Android */
     font-size: 13px; overflow: hidden;
   }
+  /* buttons, boxes and drop-downs use the page font too (browsers give them their own font by default) */
+  button, input, select, textarea { font-family: inherit; }
   @media (max-width: 700px) {
     body { font-size: 12px; }
     .week-grid { overflow-x: auto; }
@@ -1328,7 +1330,7 @@
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
-<script src="app.js?v=20261221h"></script>
+<script src="app.js?v=20261221i"></script>
 <span id="email-sync-pill"></span>
 </body>
 </html>
