@@ -958,6 +958,25 @@ function applyRowLook(tr, manual, skipAuto, autos) {
   const bg = c?.bg || '', text = c?.text || '';
   tr.style.background = bg; tr.style.color = text;
   tr.querySelectorAll('td').forEach(td => { td.style.background = bg; td.style.color = text; });
+  applyStatusFade(tr);
+}
+// The job's status colour (Pending orange, In Progress blue, In Review purple ...) fades in from the Client cell to the
+// right-hand end of the row, on top of the row colour, so the status can be seen from across the room.
+// Each cell gets its own slice of one fade (the slices meet at the same strength), so it looks like one smooth band.
+const STATUS_FADE_MAX = 0.7;     // how strong the colour is at the far right edge (0 to 1)
+function applyStatusFade(tr) {
+  const cells = [];
+  for (let n = tr.querySelector('td.cust-td'); n; n = n.nextElementSibling) cells.push(n);
+  if (!cells.length) return;
+  let hex = (tr.dataset.statusColor || '').replace('#', '');
+  if (hex.length === 3) hex = hex.split('').map(c => c + c).join('');
+  if (!/^[0-9a-f]{6}$/i.test(hex) || tr.classList.contains('row-cancelled')) { cells.forEach(td => { td.style.backgroundImage = ''; }); return; }
+  const rgb = [0, 2, 4].map(i => parseInt(hex.slice(i, i + 2), 16)).join(',');
+  const n = cells.length;
+  cells.forEach((td, i) => {
+    const a0 = (STATUS_FADE_MAX * i / n).toFixed(3), a1 = (STATUS_FADE_MAX * (i + 1) / n).toFixed(3);
+    td.style.backgroundImage = `linear-gradient(to right, rgba(${rgb},${a0}), rgba(${rgb},${a1}))`;
+  });
 }
 // After the colours are edited in Settings: repaint the rows on screen.
 function refreshRowLooks() {
@@ -2065,6 +2084,8 @@ function dayRow(job, engineer, dateISO) {
   // Row colour: the colour painted on this row with the brush, otherwise the Certificate or Repair colour
   tr.dataset.jobId = String(job.id);
   tr.dataset.kind  = _jobKind(job, _jobDescOverride[job.id]);
+  tr.dataset.statusColor = color;
+  tr.style.setProperty('--stc', color);
   applyRowLook(tr, getRowColorEntry(String(job.id)), st === 'cancelled');
 
   // Copy-to-Excel button

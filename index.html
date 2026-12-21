@@ -251,6 +251,12 @@
   .jc-addr  { font-size: 10px; color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
   .jc-meta  { display: flex; gap: 3px; align-items: center; margin-top: 3px; flex-wrap: wrap; }
   .jbadge { font-size: 9px; padding: 1px 5px; border-radius: 3px; font-weight: 700; white-space: nowrap; }
+  /* In the Day table the Status cell sits on the status colour fade, so its badge is a solid label to stay readable */
+  table.day-table tbody tr[data-job-id] .jbadge {
+    background: var(--bg2) !important;
+    color: color-mix(in srgb, var(--stc, #888) 62%, var(--text)) !important;
+    box-shadow: 0 0 0 1px rgba(0,0,0,.08);
+  }
   .jtime  { font-size: 9px; color: var(--text2); }
   .jref   { font-size: 9px; color: var(--text3); margin-left: auto; }
 
@@ -290,7 +296,7 @@
   }
   .day-table tbody tr:last-child td { border-bottom: 0; }
   .day-table tbody tr { cursor: pointer; }
-  .day-table tbody tr:hover td { background: var(--today-bg) !important; }
+  .day-table tbody tr:hover td { background-color: var(--today-bg) !important; }
 
   /* Row tint by job type */
   .day-table tr.drow-cert td       { background: rgba(5,150,105,0.05); }
@@ -1330,7 +1336,7 @@
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
-<script src="app.js?v=20261221i"></script>
+<script src="app.js?v=20261221j"></script>
 <span id="email-sync-pill"></span>
 </body>
 </html>
