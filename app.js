@@ -1577,8 +1577,8 @@ function applyDayViewStyles() {
   let s = document.getElementById('_day_compact_css');
   if (!s) { s = document.createElement('style'); s.id = '_day_compact_css'; document.head.appendChild(s); }
   s.textContent = (_dayCompact
-    ? `table.day-table tbody td{height:auto!important;padding:1px 6px!important;font-size:11px!important}
-       table.day-table tbody td:first-child{min-height:auto!important;padding:1px 8px!important}
+    ? `table.day-table tbody td{height:auto!important;padding:1px 6px!important;font-size:12px!important}
+       table.day-table tbody td:first-child{min-height:auto!important;padding:1px 8px!important;font-size:11px!important}
        table.day-table .djob-title{display:none!important}
        table.day-table .row-stamps{margin-top:0!important}
        table.day-table .eng-dot{width:6px!important;height:6px!important}`
