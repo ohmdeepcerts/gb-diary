@@ -3870,12 +3870,12 @@ function _qbBuildEditorPanel() {
         const who = cust || 'the client';
         if (!confirm(_qSt === 'sent'
           ? `${_qbQuotation.quote_no || 'This quotation'} is already on ${who}'s portal. Send it again?`
-          : `Send ${_qbQuotation.quote_no || 'this quotation'} to ${who}'s client portal?\n\nIt appears there for them to read and answer. Save any changes first.`)) return;
+          : `Send ${_qbQuotation.quote_no || 'this quotation'} to ${who}'s client portal?\n\nIt appears there for them to read and answer. The portal does not email or text them about it, so let them know separately. Save any changes first.`)) return;
         sendBtn.disabled = true; sendBtn.textContent = 'Sending…';
         try {
           await trpcMutate('quotations.send', { id: _qbQuotation.id });
           try { await _qbReloadQuotations(_qbQuotation.id); } catch (_) { _qbQuotation.status = 'sent'; }
-          _qbRefreshEditor({ msg: `✓ ${_qbQuotation?.quote_no || 'Quotation'} sent to the client portal · ${now()}`, ok: true });
+          _qbRefreshEditor({ msg: `✓ ${_qbQuotation?.quote_no || 'Quotation'} sent to the client portal (no email goes out; they see it when they open their portal) · ${now()}`, ok: true });
         } catch(e) {
           sendBtn.disabled = false;
           sendBtn.textContent = _qSt === 'sent' ? '📧 Send again to client portal' : '📧 Send to client portal';
