@@ -888,7 +888,12 @@ let _dragPoolJob    = null;  // job being dragged from unassigned panel
 let _poolOpen       = true;  // panel visible
 let _dayCompact     = (() => { try { return localStorage.getItem('gbDayCompact') === '1'; } catch(e) { return false; } })();
 
+// "Certificate" and "Repair" are the two colours rows get by default (see _jobKind); change them in Settings → Row colours.
+const DEFAULT_CERT_TPL   = { id:'ct_cert',   name:'Certificate', bg:'#cdeedb', text:'#0b5a35' };
+const DEFAULT_REPAIR_TPL = { id:'ct_repair', name:'Repair',      bg:'#ffdcc2', text:'#7a3a00' };
 const DEFAULT_COLOR_TEMPLATES = [
+  DEFAULT_CERT_TPL,
+  DEFAULT_REPAIR_TPL,
   { id:'ct1', name:'Red',    bg:'#ffd5d5', text:'#7a0000' },
   { id:'ct2', name:'Orange', bg:'#ffe4c0', text:'#7a3a00' },
   { id:'ct3', name:'Yellow', bg:'#fff9c0', text:'#6b5a00' },
@@ -897,10 +902,26 @@ const DEFAULT_COLOR_TEMPLATES = [
   { id:'ct6', name:'Purple', bg:'#ead5f5', text:'#4a0a7a' },
 ];
 function getColorTemplates() {
-  try { const s = localStorage.getItem('gbColorTemplates'); return s ? JSON.parse(s) : DEFAULT_COLOR_TEMPLATES; }
-  catch(e) { return DEFAULT_COLOR_TEMPLATES; }
+  try {
+    const s = localStorage.getItem('gbColorTemplates');
+    if (!s) return DEFAULT_COLOR_TEMPLATES;
+    const list = JSON.parse(s);
+    // once: a list saved before these two existed gets them added (unless it already has colours with those names)
+    if (!localStorage.getItem('gbAutoTplSeeded')) {
+      localStorage.setItem('gbAutoTplSeeded', '1');
+      const has = re => list.some(t => re.test(String(t.name || '').trim()));
+      if (!has(/^repair/i)) list.unshift(DEFAULT_REPAIR_TPL);
+      if (!has(/^cert/i))   list.unshift(DEFAULT_CERT_TPL);
+      localStorage.setItem('gbColorTemplates', JSON.stringify(list));
+    }
+    return list;
+  } catch(e) { return DEFAULT_COLOR_TEMPLATES; }
 }
-function saveColorTemplates(t) { try { localStorage.setItem('gbColorTemplates', JSON.stringify(t)); } catch(e) {} }
+function saveColorTemplates(t) {
+  try { localStorage.setItem('gbColorTemplates', JSON.stringify(t)); localStorage.setItem('gbAutoTplSeeded', '1'); } catch(e) {}
+  refreshRowLooks();                       // rows already on screen pick up edited Certificate / Repair colours
+  if (_paintOn) renderPaintBar();
+}
 function getRowColors() { try { return JSON.parse(localStorage.getItem('gbRowColors')||'{}'); } catch(e) { return {}; } }
 function getRowColorEntry(jobId) {
   const v = getRowColors()[String(jobId)];
@@ -912,75 +933,101 @@ function setRowColor(jobId, bg, text) {
   if (bg || text) c[String(jobId)] = { bg: bg||'', text: text||'' }; else delete c[String(jobId)];
   try { localStorage.setItem('gbRowColors', JSON.stringify(c)); } catch(e) {}
 }
-function applyRowColor(tr, anchor, jobId, bg, text) {
-  tr.querySelectorAll('td').forEach(td => {
-    td.style.background = bg || '';
-    td.style.color      = text || '';
+
+// ── Row colours ───────────────────────────────────────────────────────────────
+// Every row gets the "Certificate" colour or the "Repair" colour by default. A colour painted on a row with the
+// brush (🖌 Paint) is remembered on this device and wins over the default.
+// A job is a certificate job when its description (or title) names only certificates (EICR, gas, fire, emergency,
+// PAT, EPC ...) and says nothing about doing work (replace, install, fault, Part P, quotation ...).
+// Checked against 1,000 real jobs: "EICR, FIRE CERT, EMERG LIGHT" is a certificate, "FIRE ALARM FAULT" is a repair.
+const _KIND_CERT = /\b(eicr|eic|d\.?\s?eic|cp\s?12|gas|fire|fra|emerg\w*|pat|epc|certs?|certificates?|certification|landlords?|smoke|periodic|inspection|extinguishers?|safety)\b/i;
+const _KIND_WORK = /\b(repair\w*|replac\w*|install\w*|fit|fitted|fitting|fix\w*|fault\w*|trip\w*|upgrad\w*|re-?wir\w*|chang\w*|mov\w*|relocat\w*|remov\w*|supply|quot\w*|remedial\w*|part\s*-?\s*p|investigat\w*|diagnos\w*|isolat\w*|make\s?safe|not working|not respond\w*|no power|power cut|dead|broken|damag\w*|swap\w*|add|extra|new|issues?|problems?|beep\w*|leak\w*|connect\w*|re-?connect\w*|spd)\b/i;
+function _jobKind(job, desc) {
+  const t = [desc != null ? desc : job.description, jobTitle(job)].map(x => String(x || '').trim()).join(' ');
+  const certHit = _KIND_CERT.test(t) || (Array.isArray(job.cert_type_ids) && job.cert_type_ids.length > 0);
+  return certHit && !_KIND_WORK.test(t) ? 'cert' : 'repair';
+}
+function _autoColour(kind) {
+  const re = kind === 'cert' ? /^cert/i : /^repair/i;
+  return getColorTemplates().find(t => re.test(String(t.name || '').trim())) || (kind === 'cert' ? DEFAULT_CERT_TPL : DEFAULT_REPAIR_TPL);
+}
+// Colours one row: its painted colour if it has one, otherwise the Certificate / Repair colour (cancelled rows stay grey).
+function applyRowLook(tr, manual, skipAuto, autos) {
+  const m = manual && (manual.bg || manual.text) ? manual : null;
+  const c = m || (skipAuto ? null : (autos || { cert: _autoColour('cert'), repair: _autoColour('repair') })[tr.dataset.kind || 'repair']);
+  const bg = c?.bg || '', text = c?.text || '';
+  tr.style.background = bg; tr.style.color = text;
+  tr.querySelectorAll('td').forEach(td => { td.style.background = bg; td.style.color = text; });
+}
+// After the colours are edited in Settings: repaint the rows on screen.
+function refreshRowLooks() {
+  const rows = document.querySelectorAll('table.day-table tbody tr[data-job-id]');
+  if (!rows.length) return;
+  const autos = { cert: _autoColour('cert'), repair: _autoColour('repair') }, painted = getRowColors();
+  rows.forEach(tr => {
+    const v = painted[tr.dataset.jobId];
+    applyRowLook(tr, typeof v === 'string' ? { bg: v, text: '' } : v, tr.classList.contains('row-cancelled'), autos);
   });
-  tr.style.background = bg || '';
-  tr.style.color      = text || '';
-  anchor.style.background = bg || '';
-  anchor.textContent  = bg ? '' : '🎨';
-  setRowColor(jobId, bg, text);
 }
 
-function showRowColorPicker(anchor, jobId, tr) {
-  document.getElementById('_rcp')?.remove();
-  const saved = getRowColorEntry(jobId);
-  const curBg   = saved?.bg   || '#ffffff';
-  const curText = saved?.text || '#111111';
+// ── Paint brush ───────────────────────────────────────────────────────────────
+// 🖌 Paint in the top panel: pick a saved colour, then click rows. The cursor turns into a brush carrying that colour.
+let _paintOn = false, _paintSel = null;     // _paintSel = a saved colour's id, or 'auto' (give the row its Certificate / Repair colour back)
+function _brushCursor(fill) {
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'><path d='M29 3 15 17' stroke='#7a5230' stroke-width='4' stroke-linecap='round'/><path d='M17.5 14.5 13.5 18.5' stroke='#9ca3af' stroke-width='5.5' stroke-linecap='round'/><path d='M13 19C8 19.5 6 23.5 3 29c6-.5 10.5-2.5 12.5-8z' fill='${fill}' stroke='#374151' stroke-width='1.2' stroke-linejoin='round'/></svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}") 3 29, crosshair`;
+}
+function renderPaintBar() {
+  const bar = document.getElementById('day-paint-bar');
+  if (!bar) return;
   const tpls = getColorTemplates();
-
-  const p = document.createElement('div');
-  p.id = '_rcp';
-  p.style.cssText = 'position:fixed;z-index:9999;background:var(--bg2);border:1px solid var(--border);border-radius:10px;padding:10px;min-width:190px;box-shadow:0 4px 20px rgba(0,0,0,.22)';
-  const rect = anchor.getBoundingClientRect();
-  p.style.left = Math.min(rect.left, window.innerWidth - 210) + 'px';
-  p.style.top  = Math.min(rect.bottom + 4, window.innerHeight - 260) + 'px';
-
-  p.innerHTML = `
-    <div style="font-size:10px;font-weight:700;color:var(--text2);margin-bottom:6px;text-transform:uppercase;letter-spacing:.5px">Row colour</div>
-    <div id="_rcp_tpls" style="display:flex;flex-direction:column;gap:3px;margin-bottom:8px"></div>
-    <div style="border-top:1px solid var(--border);padding-top:8px">
-      <div style="font-size:10px;font-weight:700;color:var(--text2);margin-bottom:6px;text-transform:uppercase;letter-spacing:.5px">Custom</div>
-      <div style="display:flex;align-items:center;gap:6px;margin-bottom:5px">
-        <span style="font-size:10px;width:30px;color:var(--text2)">BG</span>
-        <input type="color" id="_rcp_bg" value="${curBg}" style="width:32px;height:22px;padding:1px;border-radius:3px;border:1px solid var(--border);cursor:pointer">
-        <input id="_rcp_bg_hex" value="${curBg}" maxlength="7" style="width:68px;padding:2px 5px;border-radius:3px;border:1px solid var(--border);background:var(--bg1);color:var(--text);font-size:11px;font-family:monospace">
-      </div>
-      <div style="display:flex;align-items:center;gap:6px;margin-bottom:8px">
-        <span style="font-size:10px;width:30px;color:var(--text2)">Text</span>
-        <input type="color" id="_rcp_tc" value="${curText}" style="width:32px;height:22px;padding:1px;border-radius:3px;border:1px solid var(--border);cursor:pointer">
-        <input id="_rcp_tc_hex" value="${curText}" maxlength="7" style="width:68px;padding:2px 5px;border-radius:3px;border:1px solid var(--border);background:var(--bg1);color:var(--text);font-size:11px;font-family:monospace">
-      </div>
-      <div style="display:flex;gap:5px">
-        <button id="_rcp_apply" style="flex:1;padding:4px;border-radius:4px;border:none;background:var(--accent,#3b82f6);color:#fff;font-size:11px;cursor:pointer;font-weight:600">Apply</button>
-        <button id="_rcp_clear" style="padding:4px 8px;border-radius:4px;border:1px solid var(--border);background:var(--bg3);font-size:11px;cursor:pointer">Clear</button>
-      </div>
-    </div>
-  `;
-
-  const tplsDiv = p.querySelector('#_rcp_tpls');
-  tpls.forEach(t => {
-    const chip = document.createElement('button');
-    chip.style.cssText = `display:block;width:100%;text-align:left;padding:3px 8px;border-radius:5px;border:1px solid rgba(0,0,0,.1);cursor:pointer;background:${t.bg};color:${t.text};font-size:11px;font-weight:500`;
-    chip.textContent = t.name;
-    chip.addEventListener('click', e => { e.stopPropagation(); applyRowColor(tr, anchor, jobId, t.bg, t.text); p.remove(); });
-    tplsDiv.appendChild(chip);
-  });
-
-  const rcpBg = p.querySelector('#_rcp_bg'), rcpBgHex = p.querySelector('#_rcp_bg_hex');
-  const rcpTc = p.querySelector('#_rcp_tc'), rcpTcHex = p.querySelector('#_rcp_tc_hex');
-  rcpBg.oninput = () => rcpBgHex.value = rcpBg.value;
-  rcpBgHex.oninput = () => { if (/^#[0-9a-f]{6}$/i.test(rcpBgHex.value)) rcpBg.value = rcpBgHex.value; };
-  rcpTc.oninput = () => rcpTcHex.value = rcpTc.value;
-  rcpTcHex.oninput = () => { if (/^#[0-9a-f]{6}$/i.test(rcpTcHex.value)) rcpTc.value = rcpTcHex.value; };
-  p.querySelector('#_rcp_apply').addEventListener('click', e => { e.stopPropagation(); applyRowColor(tr, anchor, jobId, rcpBg.value, rcpTc.value); p.remove(); });
-  p.querySelector('#_rcp_clear').addEventListener('click', e => { e.stopPropagation(); applyRowColor(tr, anchor, jobId, '', ''); p.remove(); });
-
-  document.body.appendChild(p);
-  setTimeout(() => document.addEventListener('click', () => p.remove(), {once:true}), 0);
+  if (_paintSel !== 'auto' && !tpls.some(t => t.id === _paintSel)) _paintSel = tpls[0]?.id || 'auto';
+  bar.innerHTML = `<span class="pt-title">🖌 Paint</span><span class="pt-hint">Pick a colour, then click rows. Esc to stop.</span>`
+    + tpls.map(t => `<button class="pt-chip${_paintSel === t.id ? ' on' : ''}" data-id="${esc(t.id)}" style="background:${esc(t.bg)};color:${esc(t.text)}">${_paintSel === t.id ? '✓ ' : ''}${esc(t.name)}</button>`).join('')
+    + `<button class="pt-chip pt-auto${_paintSel === 'auto' ? ' on' : ''}" data-id="auto" title="Click a row to take its paint off and go back to its Certificate or Repair colour">${_paintSel === 'auto' ? '✓ ' : ''}↺ Auto</button>`
+    + `<button class="pt-done">Done</button>`;
+  bar.querySelectorAll('.pt-chip').forEach(b => b.onclick = () => { _paintSel = b.dataset.id; renderPaintBar(); });
+  bar.querySelector('.pt-done').onclick = () => setPaintMode(false);
+  const sel = tpls.find(t => t.id === _paintSel);
+  document.documentElement.style.setProperty('--paint-cursor', _brushCursor(sel ? sel.bg : '#ffffff'));
 }
+function setPaintMode(on) {
+  _paintOn = !!on;
+  document.body.classList.toggle('paint-on', _paintOn);
+  const bar = document.getElementById('day-paint-bar');
+  if (bar) bar.style.display = _paintOn ? 'flex' : 'none';
+  document.querySelectorAll('.day-paint-toggle').forEach(b => b.classList.toggle('on', _paintOn));
+  if (_paintOn) { renderPaintBar(); setStatus('Paint on: pick a colour, then click rows'); } else setStatus('Paint off');
+}
+function paintRow(tr) {
+  const id = tr.dataset.jobId;
+  if (!id) return;
+  const ref = tr.querySelector('.djob-ref')?.textContent || 'row';
+  if (_paintSel === 'auto') {
+    setRowColor(id, '', '');
+    applyRowLook(tr, null, tr.classList.contains('row-cancelled'));
+    setStatus(`${ref} back to its automatic colour`);
+    return;
+  }
+  const t = getColorTemplates().find(x => x.id === _paintSel);
+  if (!t) return;
+  setRowColor(id, t.bg, t.text);
+  applyRowLook(tr, { bg: t.bg, text: t.text }, false);
+  setStatus(`${ref} painted ${t.name}`);
+}
+// While paint is on, a click anywhere on a job row paints it instead of doing what the cell normally does
+// (edit time, open the portal, call, copy, confirm ...) and rows cannot be dragged to another engineer by accident.
+document.addEventListener('click', e => {
+  if (!_paintOn) return;
+  const tr = e.target.closest && e.target.closest('table.day-table tbody tr[data-job-id]');
+  if (!tr) return;
+  e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+  paintRow(tr);
+}, true);
+document.addEventListener('dragstart', e => {
+  if (_paintOn && e.target.closest && e.target.closest('table.day-table')) { e.preventDefault(); e.stopPropagation(); }
+}, true);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && _paintOn) setPaintMode(false); });
 
 function showDescEditor(anchor, job, currentDesc) {
   document.getElementById('_desc_pop')?.remove();
@@ -1035,6 +1082,12 @@ function showDescEditor(anchor, job, currentDesc) {
       Array.from(anchor.childNodes).forEach(n => { if (n !== copyBtn) n.remove(); });
       anchor.insertBefore(document.createTextNode(newDisp), copyBtn || null);
       anchor.title = newVal + ' (click to edit)';
+      // the wording may have changed what kind of job it is, so the row's default colour may change too
+      const rowTr = anchor.closest('tr');
+      if (rowTr && rowTr.dataset.jobId) {
+        rowTr.dataset.kind = _jobKind(job, newVal);
+        applyRowLook(rowTr, getRowColorEntry(rowTr.dataset.jobId), rowTr.classList.contains('row-cancelled'));
+      }
       setStatus('Description updated · ' + now());
       pop.remove();
     } catch(ex) {
@@ -1453,6 +1506,14 @@ function renderStatusTabs() {
     cBtn.style.color = _dayCompact ? '#fff' : 'var(--text)';
   };
   bar.appendChild(cBtn);
+
+  // Paint brush: pick a saved colour, then click rows to colour them
+  const pBtn = document.createElement('button');
+  pBtn.className = 'day-paint-toggle' + (_paintOn ? ' on' : '');
+  pBtn.title = 'Paint brush: pick a saved colour, then click rows to colour them';
+  pBtn.textContent = '🖌 Paint';
+  pBtn.onclick = () => setPaintMode(!_paintOn);
+  bar.appendChild(pBtn);
 
   const gBtn = document.createElement('button');
   gBtn.title = 'Settings';
@@ -1998,17 +2059,13 @@ function dayRow(job, engineer, dateISO) {
   const _waCell = _waRaw
     ? `<button class="day-wa-btn" data-wa="https://wa.me/${_waRaw}" title="WhatsApp ${esc(phone)}">💬</button>`
     : '';
-  const _rowEntry = getRowColorEntry(String(job.id));
-  const _rowBg = _rowEntry?.bg || '';
-  cells.push(`<td><div class="day-act-wrap"><button class="day-excel-copy" title="Copy row for Excel">📋</button><a class="day-act-btn" href="${BASE}/office/jobs/${job.id}" target="_blank" rel="noopener" title="Open in portal (Ctrl+click = background tab)" style="display:flex;align-items:center;justify-content:center;text-decoration:none;color:inherit">↗</a>${_waCell}<button class="day-paint-btn" title="Highlight row colour" style="background:${_rowBg||''};border:1px solid var(--border);width:18px;height:18px;border-radius:3px;cursor:pointer;font-size:10px;padding:0;flex-shrink:0">${_rowBg?'':'🎨'}</button></div></td>`);
+  cells.push(`<td><div class="day-act-wrap"><button class="day-excel-copy" title="Copy row for Excel">📋</button><a class="day-act-btn" href="${BASE}/office/jobs/${job.id}" target="_blank" rel="noopener" title="Open in portal (Ctrl+click = background tab)" style="display:flex;align-items:center;justify-content:center;text-decoration:none;color:inherit">↗</a>${_waCell}</div></td>`);
 
   tr.innerHTML = cells.join('');
-  if (_rowBg) { tr.style.background = _rowBg; tr.querySelectorAll('td').forEach(td => { td.style.background = _rowBg; if (_rowEntry?.text) td.style.color = _rowEntry.text; }); }
-  if (_rowEntry?.text) tr.style.color = _rowEntry.text;
-
-  // Paint button listener
-  const paintBtn = tr.querySelector('.day-paint-btn');
-  if (paintBtn) paintBtn.addEventListener('click', e => { e.stopPropagation(); showRowColorPicker(paintBtn, job.id, tr); });
+  // Row colour: the colour painted on this row with the brush, otherwise the Certificate or Repair colour
+  tr.dataset.jobId = String(job.id);
+  tr.dataset.kind  = _jobKind(job, _jobDescOverride[job.id]);
+  applyRowLook(tr, getRowColorEntry(String(job.id)), st === 'cancelled');
 
   // Copy-to-Excel button
   const xlCopyBtn = tr.querySelector('.day-excel-copy');

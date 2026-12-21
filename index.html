@@ -128,6 +128,33 @@
   }
   .app-settings-btn:hover { border-color: var(--red); color: var(--red); }
 
+  /* Paint brush (Day view): button in the filter bar, palette strip under it, brush cursor over the rows */
+  .day-paint-toggle {
+    font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 4px; border: 1px solid var(--border);
+    cursor: pointer; flex-shrink: 0; background: var(--bg3); color: var(--text); white-space: nowrap;
+  }
+  .day-paint-toggle:hover { border-color: var(--red); color: var(--red); }
+  .day-paint-toggle.on { background: var(--red); border-color: var(--red); color: #fff; }
+  .day-paint-bar {
+    align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 12px; flex-shrink: 0;
+    background: var(--bg2); border-bottom: 1px solid var(--border);
+  }
+  .pt-title { font-size: 12px; font-weight: 800; color: var(--red); }
+  .pt-hint { font-size: 11px; color: var(--text2); margin-right: 6px; }
+  .pt-chip {
+    padding: 3px 12px; border-radius: 12px; border: 2px solid transparent; font-size: 11px; font-weight: 600;
+    cursor: pointer; box-shadow: inset 0 0 0 1px rgba(0,0,0,.14);
+  }
+  .pt-chip.on { border-color: var(--text); }
+  .pt-auto { background: var(--bg3); color: var(--text); }
+  .pt-done {
+    margin-left: auto; padding: 3px 14px; border-radius: 5px; border: 1px solid var(--border);
+    background: var(--bg3); color: var(--text); cursor: pointer; font-size: 11px; font-weight: 700;
+  }
+  body.paint-on table.day-table tbody tr[data-job-id],
+  body.paint-on table.day-table tbody tr[data-job-id] * { cursor: var(--paint-cursor, crosshair) !important; }
+  body.paint-on table.day-table tbody tr[data-job-id]:hover td { box-shadow: inset 0 0 0 9999px rgba(0,0,0,.07); }
+
   /* ── STATUS BAR ── */
   .status-bar {
     padding: 4px 12px; border-top: 1px solid var(--border);
@@ -979,6 +1006,8 @@
   </div>
   <!-- Filter bar -->
   <div id="day-filter-bar" class="day-filter-bar"></div>
+  <!-- Paint brush palette (shown while 🖌 Paint is on) -->
+  <div id="day-paint-bar" class="day-paint-bar" style="display:none"></div>
   <div id="day-status-tabs" class="day-status-tabs"></div>
   <div class="body" id="day-body">
     <div class="loading-row"><div class="spinner"></div>Loading…</div>
@@ -1292,7 +1321,7 @@
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
-<script src="app.js?v=20261221d"></script>
+<script src="app.js?v=20261221e"></script>
 <span id="email-sync-pill"></span>
 </body>
 </html>
