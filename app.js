@@ -49,7 +49,7 @@ async function trpcMutate(proc, input = {}) {
   });
   if (!resp.ok) {
     let detail = '';
-    try { const j = await resp.json(); detail = j?.error?.message || j?.message || JSON.stringify(j); } catch {}
+    try { const j0 = await resp.json(); const j = Array.isArray(j0) ? j0[0] : j0; detail = j?.error?.json?.message || j?.error?.message || j?.message || JSON.stringify(j); } catch {}
     throw new Error(`HTTP ${resp.status}${detail ? ': ' + detail : ''}`);
   }
   return extractData(await resp.json());
@@ -3556,6 +3556,25 @@ function _qbBuildEditorPanel() {
       <div><b>Job:</b> ${esc(job.job_no || '—')}</div>
     </div>`);
 
+  // The portal only lets a NEW quotation be raised from a Failed job (a quotation is the price of remedial work).
+  // Say so up front, instead of letting the whole quote be typed and then refused on Save.
+  const _jobSt = jobStatus(job);
+  if (!quot?.id && _jobSt !== 'failed') {
+    const warn = document.createElement('div');
+    warn.style.cssText = 'margin:8px 0 2px;padding:8px 10px;border-radius:6px;font-size:11px;line-height:1.5;background:rgba(245,158,11,.12);border:1px solid rgba(245,158,11,.4);color:var(--text)';
+    const stLabel = job.status || 'not Failed';   // the portal's own wording, e.g. "Engineer Completed"
+    warn.innerHTML = `<b>This job is ${esc(stLabel)}, not Failed.</b> The portal only accepts a new quotation from a Failed job, because a quotation is the price of remedial work. Mark the job Failed first if the work did not pass, then come back here.`;
+    if (['pending', 'in_progress', 'engineer_completed'].includes(_jobSt)) {
+      const go = document.createElement('button');
+      go.className = 'jd-btn';
+      go.style.cssText = 'display:block;margin-top:6px;font-size:11px';
+      go.textContent = 'Open the job to mark it Failed';
+      go.addEventListener('click', () => { closeQuotationBuilder(); openJobDetail(_qbJobId); });
+      warn.appendChild(go);
+    }
+    panel.appendChild(warn);
+  }
+
   // Cover message
   const msgLabel = document.createElement('div');
   msgLabel.className = 'qb-field-label';
@@ -3771,7 +3790,7 @@ function _qbBuildEditorPanel() {
       return;
     } catch(e) {
       saveBtn.disabled = false; saveBtn.textContent = '💾 Save to Portal';
-      showQbStatus('Save failed: ' + e.message, false);
+      showQbStatus('Save failed: ' + String(e.message).replace(/^HTTP \d+: /, ''), false);
     }
   });
 
@@ -3942,8 +3961,17 @@ async function _qbGetGeminiKey() {
 }
 
 async function _qbGeminiRewrite(text, apiKey) {
-  const prompt = `You are helping GB Electrical / OHM Electrical Engineering write a professional client quotation. Rewrite this as clear, professional text for a client-facing quotation line item. Keep all technical detail. Be concise. Output the rewritten text only:\n\n${text}`;
-  return await _geminiGenerate(prompt, apiKey);
+  const prompt = `You are helping GB Electrical / OHM Electrical Engineering write a professional client quotation. Rewrite this as clear, professional text for a client-facing quotation line item. Keep all technical detail. Be concise. Output the rewritten text only, as plain text with no bold or other markdown (a quotation prints exactly what is written):\n\n${text}`;
+  return _qbPlainText(await _geminiGenerate(prompt, apiKey));
+}
+
+// The quotation shows text exactly as written, so markdown the AI sometimes adds would print as stray asterisks.
+function _qbPlainText(s) {
+  return String(s || '')
+    .replace(/^```[a-z]*\s*/i, '').replace(/\s*```$/, '')
+    .replace(/\*\*([^*\n]+)\*\*/g, '$1').replace(/__([^_\n]+)__/g, '$1').replace(/\*\*/g, '')
+    .replace(/^[ \t]*\*[ \t]+/gm, '• ')
+    .trim();
 }
 
 async function _qbFetchImageAsBase64(url) {
@@ -5963,7 +5991,7 @@ async function _qbGeminiGenerateQuote(jobContext, apiKey) {
     if (!Array.isArray(parsed) || !parsed.length) throw new Error('Empty or non-array response from Gemini');
     return parsed.map((l, i) => ({
       position: i + 1,
-      description: String(l.description || ''),
+      description: _qbPlainText(l.description),
       qty: Number(l.qty) || 1,
       unit_price: Number(l.unit_price) || 0,
     }));
