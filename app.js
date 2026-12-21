@@ -4344,8 +4344,10 @@ async function _geminiGenerate(prompt, apiKey, generationConfig = {}) {
     const msg = (await resp.json().catch(() => ({})))?.error?.message || `HTTP ${resp.status}`;
     if (resp.status === 429) last = fail('quota', 'Gemini free allowance is used up for now - try again in a minute');
     else if (resp.status === 404 || resp.status >= 500) last = fail('model', msg);
-    else if (resp.status === 400 && /api key/i.test(msg)) throw fail('key', 'Gemini did not accept the key');
-    else if (resp.status === 401 || resp.status === 403) throw fail('key', 'Gemini did not accept the key');
+    else if ((resp.status === 400 && /api key/i.test(msg)) || resp.status === 401 || resp.status === 403) {
+      // say Google's own reason; a brand-new key can answer 401 for up to a minute
+      throw fail('key', `Gemini refused the key: ${msg.length > 140 ? msg.slice(0, 140) + '...' : msg}${resp.status === 401 ? ' (a new key can take a minute to start working)' : ''}`);
+    }
     else throw fail('other', msg);
   }
   throw last || fail('model', 'No Gemini model is available');
