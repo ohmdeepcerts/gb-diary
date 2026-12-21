@@ -1058,8 +1058,10 @@ function showDescEditor(anchor, job, currentDesc) {
   }, 0);
 }
 
-function openSettingsModal() {
+// Settings has two pages: "API keys" (Gemini AI key) and "Row colours". startTab 'api' opens the key page.
+function openSettingsModal(startTab) {
   document.getElementById('_settings_modal')?.remove();
+  let curTab = startTab === 'api' ? 'api' : 'colours';
   const overlay = document.createElement('div');
   overlay.id = '_settings_modal';
   overlay.style.cssText = 'position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center';
@@ -1070,20 +1072,26 @@ function openSettingsModal() {
 
   function renderModal() {
     const tpls = getColorTemplates();
+    const tabBtn = (id, label) => `<button class="_sm_tab" data-t="${id}" style="padding:9px 14px;border:none;background:none;cursor:pointer;font-size:12px;font-weight:${curTab === id ? 700 : 500};color:${curTab === id ? 'var(--text)' : 'var(--text2)'};border-bottom:2px solid ${curTab === id ? 'var(--red)' : 'transparent'};margin-bottom:-1px">${label}</button>`;
     modal.innerHTML = `
       <div style="display:flex;align-items:center;justify-content:space-between;padding:16px 20px;border-bottom:1px solid var(--border);position:sticky;top:0;background:var(--bg1);z-index:1">
         <span style="font-size:15px;font-weight:700">⚙ Settings</span>
         <button id="_sm_x" style="background:none;border:none;font-size:18px;cursor:pointer;color:var(--text);line-height:1">✕</button>
       </div>
-      <div style="padding:20px">
+      <div style="display:flex;gap:2px;padding:0 14px;border-bottom:1px solid var(--border)">${tabBtn('api', '🔑 API keys')}${tabBtn('colours', '🎨 Row colours')}</div>
+      <div id="_sm_body" style="padding:20px"></div>
+    `;
+    modal.querySelector('#_sm_x').onclick = () => overlay.remove();
+    modal.querySelectorAll('._sm_tab').forEach(b => b.onclick = () => { curTab = b.dataset.t; renderModal(); });
+    const smBody = modal.querySelector('#_sm_body');
+    if (curTab === 'api') { _renderApiKeysTab(smBody); return; }
+    smBody.innerHTML = `
         <div style="font-size:13px;font-weight:700;margin-bottom:4px">Row Colour Templates</div>
         <div style="font-size:11px;color:var(--text2);margin-bottom:14px">Named presets for the 🎨 row paint button. Set background and text colour for each.</div>
         <div id="_sm_list" style="display:flex;flex-direction:column;gap:6px"></div>
         <div id="_sm_form"></div>
         <button id="_sm_add" style="margin-top:12px;width:100%;padding:8px;border-radius:6px;border:1px dashed var(--border);background:none;cursor:pointer;font-size:12px;color:var(--text2)">+ Add template</button>
-      </div>
     `;
-    modal.querySelector('#_sm_x').onclick = () => overlay.remove();
 
     const list = modal.querySelector('#_sm_list');
     tpls.forEach((t, i) => {
@@ -1156,6 +1164,63 @@ function openSettingsModal() {
   overlay.appendChild(modal);
   document.body.appendChild(overlay);
   renderModal();
+}
+
+// Settings → API keys. The Gemini key is saved on this device only ("gemini_key") and is used by ✨ Rewrite on Add Job
+// and by the ✨ AI buttons on quotations. Save checks it straight away; Test key checks it any time.
+function _renderApiKeysTab(box) {
+  const btn = 'padding:6px 14px;border-radius:6px;border:1px solid var(--border);background:var(--bg3);color:var(--text);cursor:pointer;font-size:12px';
+  box.innerHTML = `
+    <div style="font-size:13px;font-weight:700;margin-bottom:4px">✨ Gemini AI key</div>
+    <div style="font-size:11px;color:var(--text2);margin-bottom:12px;line-height:1.5">Powers ✨ Rewrite on Add Job and the ✨ AI buttons on quotations. Get a free key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" style="color:var(--red)">aistudio.google.com/apikey</a>. It is kept on this device only, so add it once on each phone or computer.</div>
+    <div id="_api_state" style="font-size:12px;font-weight:600;margin-bottom:8px"></div>
+    <div style="display:flex;gap:6px">
+      <input id="_api_in" type="text" autocomplete="off" spellcheck="false" placeholder="Paste your Gemini API key here" style="flex:1;min-width:0;padding:7px 10px;border-radius:6px;border:1px solid var(--border);background:var(--bg1);color:var(--text);font-size:12px;font-family:monospace;-webkit-text-security:disc">
+      <button id="_api_save" style="padding:7px 18px;border-radius:6px;border:none;background:var(--red);color:#fff;cursor:pointer;font-size:12px;font-weight:700">Save</button>
+    </div>
+    <div style="display:flex;gap:6px;margin-top:8px">
+      <button id="_api_test" style="${btn}">Test key</button>
+      <button id="_api_rm" style="${btn}">Remove key</button>
+    </div>
+    <div id="_api_msg" style="margin-top:12px;font-size:12px;line-height:1.5;min-height:18px"></div>`;
+  const q = s => box.querySelector(s);
+  const stateEl = q('#_api_state'), inp = q('#_api_in'), msg = q('#_api_msg');
+  const saveBtn = q('#_api_save'), testBtn = q('#_api_test'), rmBtn = q('#_api_rm');
+  const say = (text, kind) => { msg.textContent = text; msg.style.color = kind === 'ok' ? '#16a34a' : kind === 'bad' ? '#dc2626' : 'var(--text2)'; };
+  const savedKey = async () => String((await store.get('gemini_key')).gemini_key || '').trim();
+  const refresh = async () => {
+    const k = await savedKey();
+    stateEl.textContent = k ? `✓ Key saved on this device (ends ${k.slice(-4)})` : 'No key saved yet';
+    stateEl.style.color = k ? '#16a34a' : 'var(--text2)';
+    rmBtn.disabled = !k; rmBtn.style.opacity = k ? 1 : .45;
+  };
+  const runTest = async (key, typed) => {
+    if (!key) { say('Paste a key first.', 'bad'); return; }
+    saveBtn.disabled = testBtn.disabled = true; testBtn.textContent = 'Testing…'; say('Checking with Google…');
+    try {
+      await _geminiGenerate('Reply with the single word OK.', key);
+      const model = (await store.get('gemini_model')).gemini_model || '';
+      say(`✓ Working${model ? ' (' + model + ')' : ''}. ✨ Rewrite and the quotation AI buttons will use it.${typed ? ' Click Save to keep it.' : ''}`, 'ok');
+    } catch (e) { say('✗ ' + (e.message || 'Test failed'), 'bad'); }
+    saveBtn.disabled = testBtn.disabled = false; testBtn.textContent = 'Test key';
+  };
+  saveBtn.onclick = async () => {
+    const v = inp.value.trim();
+    if (!v) { say('Paste the key first.', 'bad'); inp.focus(); return; }
+    await store.set({ gemini_key: v });
+    inp.value = '';
+    await refresh();
+    setStatus('Gemini key saved on this device');
+    await runTest(v, false);
+  };
+  inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); saveBtn.click(); } };
+  testBtn.onclick = async () => { const typed = inp.value.trim(); await runTest(typed || await savedKey(), !!typed); };
+  rmBtn.onclick = async () => {
+    if (!confirm('Remove the Gemini key from this device? ✨ Rewrite will go back to the built-in tidy.')) return;
+    localStorage.removeItem('gemini_key'); localStorage.removeItem('gemini_model');
+    await refresh(); say('Key removed from this device.');
+  };
+  refresh();
 }
 
 // ── Reviewer helper — reads from portal's "Tag someone" feature ───────────────
@@ -4489,7 +4554,7 @@ async function openAddJob() {
             </div>
             <textarea class="inp" id="aj-desc" rows="2" placeholder="Details for this job…" style="resize:vertical;min-height:44px"></textarea>
             <div class="aj-aikey" id="aj-aikey" style="display:none">
-              <span>Paste your Gemini key once to switch on AI rewrite. It stays on this device.</span>
+              <span>Paste your Gemini key once to switch on AI rewrite (or add it under ⚙ Settings → API keys). It stays on this device.</span>
               <div class="aj-aikey-row">
                 <input id="aj-aikey-in" class="inp" type="text" autocomplete="off" spellcheck="false" placeholder="Gemini API key">
                 <button type="button" class="aj-qb" id="aj-aikey-save">Save</button>
@@ -5645,6 +5710,7 @@ async function init() {
   document.getElementById('week-logout').addEventListener('click', logout);
   document.getElementById('week-add').addEventListener('click', openAddJob);
   document.querySelectorAll('.cert-kw-open-btn').forEach(b => b.addEventListener('click', _openCertKwModal));
+  document.querySelectorAll('.app-settings-btn').forEach(b => b.addEventListener('click', () => openSettingsModal('api')));
 
   // Day nav
   document.getElementById('day-prev').addEventListener('click', async () => { curDate=addDays(curDate,-1); await loadDay(); });
