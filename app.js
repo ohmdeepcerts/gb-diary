@@ -1076,7 +1076,7 @@ function showDescEditor(anchor, job, currentDesc) {
       await api.updateNotes(job.id, job, newVal);
       // Store override so silentRefresh re-renders with new value before API propagates
       _jobDescOverride[job.id] = newVal;
-      const newDisp = newVal.length > 65 ? newVal.slice(0,65)+'…' : (newVal || '—');
+      const newDisp = newVal || '—';
       // Update cell text in-place (preserve copy button)
       const copyBtn = anchor.querySelector('.copy-btn');
       Array.from(anchor.childNodes).forEach(n => { if (n !== copyBtn) n.remove(); });
@@ -1626,12 +1626,12 @@ function renderDay(lanes, dateLabel) {
     <th style="width:130px"></th>
     <th style="width:120px">Job / Type</th>
     ${showDate ? '<th style="width:90px">Date</th>' : ''}
-    <th style="width:220px">Address</th>
+    <th style="width:calc(220px + var(--x-addr))">Address</th>
     <th>Description</th>
-    <th style="width:80px">Access</th>
+    <th style="width:calc(80px + var(--x-acc))">Access</th>
     <th style="width:100px">Time</th>
     <th style="width:74px;text-align:right">Amount</th>
-    <th style="width:110px">Client</th>
+    <th style="width:calc(110px + var(--x-cli))">Client</th>
     <th style="width:130px">Phone</th>
     <th style="width:110px">Status</th>
     <th style="width:96px"></th>
@@ -1733,12 +1733,12 @@ function renderDayRange(merged) {
   thead.innerHTML = `<tr>
     <th style="width:120px">Job / Type</th>
     <th style="width:90px">Date</th>
-    <th style="width:220px">Address</th>
+    <th style="width:calc(220px + var(--x-addr))">Address</th>
     <th>Description</th>
-    <th style="width:80px">Access</th>
+    <th style="width:calc(80px + var(--x-acc))">Access</th>
     <th style="width:100px">Time</th>
     <th style="width:74px;text-align:right">Amount</th>
-    <th style="width:100px">Client</th>
+    <th style="width:calc(100px + var(--x-cli))">Client</th>
     <th style="width:120px">Phone</th>
     <th style="width:110px">Status</th>
     <th style="width:96px"></th>
@@ -1991,8 +1991,8 @@ function dayRow(job, engineer, dateISO) {
   const tClass  = typeMap[jtype] || 'dtype-norm';
   const rClass  = rowMap[jtype]  || '';
   const refShort = String(ref).replace('JOB-','#') || '—';
-  const descDisp = desc.length > 65 ? desc.slice(0,65)+'…' : desc;
-  const addrDisp = addr.length > 32 ? addr.slice(0,32)+'…' : addr;
+  const descDisp = desc;      // the cell shows as much as fits and ends in ... (full text on hover)
+  const addrDisp = addr;
 
   // Invoice stamps inline (always visible, including compact mode)
   const invStampsHtml = stamps
@@ -2033,7 +2033,7 @@ function dayRow(job, engineer, dateISO) {
   cells.push(`<td class="desc-td" title="${esc(desc)} (click to edit)" style="cursor:pointer">${esc(descDisp)}<span class="desc-edit-icon" style="opacity:0;margin-left:4px;font-size:10px;transition:opacity .15s">✎</span></td>`);
 
   // Access
-  cells.push(`<td title="${esc(access)}">${esc((access||'—').length>14?(access||'—').slice(0,14)+'…':(access||'—'))}</td>`);
+  cells.push(`<td title="${esc(access)}">${esc(access||'—')}</td>`);
 
   // Time — click to edit inline
   cells.push(`<td class="time-td" title="Click to edit time" style="font-weight:600;cursor:pointer"><span class="time-val">${esc(time||'—')}</span><span class="amt-edit-icon">✎</span></td>`);
@@ -2044,7 +2044,7 @@ function dayRow(job, engineer, dateISO) {
   </td>`);
 
   // Client
-  cells.push(`<td class="cust-td" title="${esc(cust)}">${esc(cust.length>18?cust.slice(0,18)+'…':cust||'—')}</td>`);
+  cells.push(`<td class="cust-td" title="${esc(cust)}">${esc(cust||'—')}</td>`);
 
   // Phone
   cells.push(`<td>${phone?`<a href="tel:${esc(phone)}" class="day-tel-link" onclick="event.stopPropagation()">📞 ${esc(phone)}</a>`:'—'}</td>`);
@@ -6061,12 +6061,12 @@ async function loadAllTimeView() {
   thead.innerHTML = `<tr>
     <th style="width:130px">Engineer</th>
     <th style="width:120px">Job / Type</th>
-    <th style="width:220px">Address</th>
+    <th style="width:calc(220px + var(--x-addr))">Address</th>
     <th>Description</th>
-    <th style="width:80px">Access</th>
+    <th style="width:calc(80px + var(--x-acc))">Access</th>
     <th style="width:100px">Time</th>
     <th style="width:74px;text-align:right">Amount</th>
-    <th style="width:110px">Client</th>
+    <th style="width:calc(110px + var(--x-cli))">Client</th>
     <th style="width:130px">Phone</th>
     <th style="width:110px">Status</th>
     <th style="width:96px"></th>
