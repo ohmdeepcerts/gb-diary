@@ -3888,13 +3888,15 @@ function _qbBuildEditorPanel() {
       sendBtn.addEventListener('click', async () => {
         const who = cust || 'the client';
         if (!confirm(_qSt === 'sent'
-          ? `${_qbQuotation.quote_no || 'This quotation'} is already on ${who}'s portal. Send it again?`
-          : `Send ${_qbQuotation.quote_no || 'this quotation'} to ${who}'s client portal?\n\nIt appears there for them to read and answer. The portal does not email or text them about it, so let them know separately. Save any changes first.`)) return;
+          ? `${_qbQuotation.quote_no || 'This quotation'} is already on ${who}'s portal. Send it again? The portal will email it to them again.`
+          : `Send ${_qbQuotation.quote_no || 'this quotation'} to ${who}'s client portal?\n\nIt appears there for them to read and answer, and the portal emails it to them too. Save any changes first.`)) return;
         sendBtn.disabled = true; sendBtn.textContent = 'Sending…';
         try {
-          await trpcMutate('quotations.send', { id: _qbQuotation.id });
+          const sentRes = await trpcMutate('quotations.send', { id: _qbQuotation.id });
           try { await _qbReloadQuotations(_qbQuotation.id); } catch (_) { _qbQuotation.status = 'sent'; }
-          _qbRefreshEditor({ msg: `✓ ${_qbQuotation?.quote_no || 'Quotation'} sent to the client portal (no email goes out; they see it when they open their portal) · ${now()}`, ok: true });
+          // The portal emails the quotation as part of sending it (its audit log records "emailed" with the address)
+          const mailNote = sentRes && sentRes.emailed === false ? ' - but it could NOT be emailed (no usable email address), so tell them yourself' : ' and emailed to them';
+          _qbRefreshEditor({ msg: `✓ ${_qbQuotation?.quote_no || 'Quotation'} sent to the client portal${mailNote} · ${now()}`, ok: sentRes?.emailed !== false });
         } catch(e) {
           sendBtn.disabled = false;
           sendBtn.textContent = _qSt === 'sent' ? '📧 Send again to client portal' : '📧 Send to client portal';
