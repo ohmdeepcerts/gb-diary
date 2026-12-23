@@ -638,7 +638,7 @@ function renderWeek(lanes) {
     const hdr = document.createElement('div');
     hdr.className = 'day-hdr' + (isT?' today-hdr':'');
     hdr.innerHTML = `<div class="dh-name">${d.toLocaleDateString('en-GB',{weekday:'short'})}</div><div class="dh-num">${d.getDate()}</div><div class="dh-mon">${d.toLocaleDateString('en-GB',{month:'short'})}</div>`;
-    hdr.addEventListener('click', () => { curDate = iso; switchView('day'); });
+    hdr.addEventListener('click', () => { daySearch = ''; curDate = iso; switchView('day'); });
     grid.appendChild(hdr);
   });
 
@@ -1457,7 +1457,7 @@ function buildDayFilterBar(lanes) {
 
   bar.innerHTML = `
     <div class="dfb-search">
-      <input type="text" id="dfb-q" class="dfb-inp" placeholder="Search address, client, ref, description, phone…" value="${esc(daySearch)}">
+      <input type="text" id="dfb-q" class="dfb-inp" placeholder="Search address, client, job no, description, phone…" title="Searches the jobs on this screen. Words can be in any order, and phone numbers and postcodes work however you type them. To search every day, use the magnifier at the top." value="${esc(daySearch)}">
     </div>
     <select id="dfb-eng" class="dfb-sel" title="Filter by engineer">
       ${engs.map(e=>`<option value="${esc(e.id)}"${dayEngFilter===e.id?' selected':''}>${esc(e.name)}</option>`).join('')}
@@ -1542,14 +1542,14 @@ function renderStatusTabs() {
 }
 
 function applyDayFilter() {
-  const q = daySearch.toLowerCase().trim();
+  const q = parseSearchQuery(daySearch);   // list of tests, one per typed word (empty = no search)
   let visible = 0;
   // Count per-status for tab badges (ignoring the status filter itself)
   const statusCount = {};
   const gtrVisible = new Map();
   _dayRowMeta.forEach(({ tr, gtr, engId, searchText, status }) => {
     let show = true;
-    if (q && !searchText.includes(q)) show = false;
+    if (q.length && !searchMatches(searchText, q, tr.dataset.jobId)) show = false;
     if (dayEngFilter === '__none__' && engId) show = false;
     if (dayEngFilter && dayEngFilter !== '__none__' && engId !== dayEngFilter) show = false;
     // Count for tab badges before applying status filter
@@ -1564,7 +1564,7 @@ function applyDayFilter() {
     if (gtr) gtr.style.display = gtrVisible.get(gtr) ? '' : 'none';
   });
   const el = document.getElementById('dfb-count');
-  if (el) el.textContent = q || dayEngFilter || dayStatusFilter ? `${visible} result${visible!==1?'s':''}` : '';
+  if (el) el.textContent = q.length || dayEngFilter || dayStatusFilter ? `${visible} result${visible!==1?'s':''}` : '';
   // Update tab badge counts
   const total = Object.values(statusCount).reduce((a, b) => a + b, 0);
   DAY_STATUS_TABS.forEach(tab => {
@@ -1580,7 +1580,7 @@ function applyDayFilter() {
   let visiblePool = 0;
   poolCards.forEach(card => {
     let show = true;
-    if (q && !(card.dataset.search || '').includes(q)) show = false;
+    if (q.length && !searchMatches(card.dataset.search || '', q, card.dataset.jobId)) show = false;
     if (dayEngFilter && dayEngFilter !== '__none__') show = false; // specific engineer selected — hide unassigned
     card.style.display = show ? '' : 'none';
     if (show) visiblePool++;
@@ -1909,7 +1909,8 @@ function buildUnassignedPanel(jobs, targetDate) {
       const st      = jobStatus(job);
       const stColor = STATUS_COLORS[st] || '#888';
       const stLabel = STATUS_LABEL[st]  || st;
-      card.dataset.search = [title, addr, cust, phone, stLabel, job.job_no||'', job.id||''].join(' ').toLowerCase();
+      card.dataset.search = buildSearchText(job, null);
+      card.dataset.jobId  = String(job.id || '');
       card.innerHTML = `
         <div class="day-upool-card-title">${esc(title)}</div>
         ${addr  ? `<div class="day-upool-card-addr">📍 ${esc(addr)}</div>` : ''}
@@ -1938,23 +1939,112 @@ function buildUnassignedPanel(jobs, targetDate) {
   return panel;
 }
 
+// ── Search box matching ──────────────────────────────────────────────────────
+// Used by the search box on the Day, All jobs and Failed jobs screens, and by the Unassigned list.
+// What is typed is split into words and EVERY word has to be found somewhere on the job, in any order.
+// A phone number matches however it is typed, a postcode with or without its space, and a job number
+// as #2648, JOB-2648 or 2648. Whole phone numbers and whole job ids can be pasted too.
+/* SEARCH-CORE-START */
+// "+44 7700 900123", "07700 900123", "(020) 7946 0123" -> the number without 0 / +44 in front
+function _phoneDigits(p) {
+  let d = String(p == null ? '' : p).replace(/\D/g, '');
+  if (d.startsWith('0044')) d = d.slice(4);
+  else if (d.startsWith('44') && d.length >= 11) d = d.slice(2);
+  return d.replace(/^0/, '');
+}
+// every way the same number can be typed: 7700900123, 07700900123, 447700900123
+function _phoneSearchForms(p) {
+  const d = _phoneDigits(p);
+  return d.length >= 6 ? [d, '0' + d, '44' + d] : [];
+}
+
+// fields: { texts: [..], phones: [..], postcodes: [..], amount }  ->  one lower-case line of text to search in
+function _searchHaystack(f) {
+  const parts = (f.texts || []).slice();
+  (f.phones || []).forEach(p => { if (p) { parts.push(p); _phoneSearchForms(p).forEach(x => parts.push(x)); } });
+  (f.postcodes || []).forEach(p => { if (p) { parts.push(p); parts.push(String(p).replace(/\s+/g, '')); } });
+  if (f.amount != null && f.amount !== '' && isFinite(Number(f.amount))) {
+    const n = Number(f.amount);
+    parts.push(String(n), n.toFixed(2), n.toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+  }
+  return parts.filter(x => x !== undefined && x !== null && x !== '' && x !== false).map(String).join(' ').toLowerCase();
+}
+
+// One test per typed word. A plain number of up to 5 digits (flat 5, job 2648, price 1800) must stand
+// on its own, so "5" does not match the 5 inside a phone number and "2648" does not match half a phone
+// number. "confirmed" and "paid" must not match "unconfirmed" and "unpaid".
+function _searchWordTest(t) {
+  if (t === 'confirmed' || t === 'paid') {
+    const re = new RegExp('(^|[^\\p{L}])' + t, 'u');
+    return hay => re.test(hay);
+  }
+  if (/^job\d{1,5}$/.test(t)) t = 'job-' + t.slice(3);   // job2648 -> job-2648
+  if (/^[1-9]\d{0,4}$/.test(t)) {   // standalone: not inside a longer number, not part of a price (180.5, 1,800), not after letters (E16)
+    const re = new RegExp('(^|[^\\p{L}\\d.,])' + t + '(?!\\d|[.,]\\d)', 'u');
+    return hay => re.test(hay);
+  }
+  const digits = (/^[\d().+-]+$/.test(t) && /[().+-]/.test(t)) ? t.replace(/\D/g, '') : '';   // 07700-900123
+  const idLike = t.length >= 8 && /^[0-9a-f-]+$/.test(t) && /[a-f-]/.test(t);                // a pasted job id
+  return (hay, jobId) => hay.includes(t)
+    || (digits.length >= 5 && hay.includes(digits))
+    || (idLike && !!jobId && String(jobId).toLowerCase().includes(t));
+}
+
+// What was typed -> a list of tests (empty list = no filter)
+function parseSearchQuery(q) {
+  const raw = String(q == null ? '' : q).toLowerCase().trim();
+  if (!raw) return [];
+  // a whole phone number typed any way
+  if (/^[+(]?\d[\d\s().-]*$/.test(raw) && raw.replace(/\D/g, '').length >= 6) {
+    const nat = _phoneDigits(raw);
+    return [hay => (nat.length >= 6 && hay.includes(nat)) || hay.includes(raw)];
+  }
+  const tests = [];
+  raw.replace(/(\d),(\d)/g, '$1\u0001$2')            // keep 1,800 together
+    .split(/[\s,;/|]+/)
+    .forEach(w => {
+      const t = w.replace(/\u0001/g, ',').replace(/^[^\p{L}\p{N}]+/u, '').replace(/[^\p{L}\p{N}]+$/u, '');
+      if (t) tests.push(_searchWordTest(t));
+    });
+  return tests;
+}
+
+function searchMatches(hay, tests, jobId) {
+  for (let i = 0; i < tests.length; i++) if (!tests[i](hay, jobId)) return false;
+  return true;
+}
+/* SEARCH-CORE-END */
+
 function buildSearchText(job, engineer) {
-  const inv = jobInvoice(job);
-  return [
-    job.id, job.reference,
-    jobTitle(job), jobAddr(job), jobNotes(job),
-    jobCustomer(job), jobPhone(job), jobAccess(job), jobTime(job),
-    job.jobType, job.type, job.category,
-    engineer?.name,
-    job.property?.postcode, job.property?.address?.postcode,
-    job.email, job.customer?.email, job.property?.email,
-    job.amount, job.price,
-    jobStatus(job),
-    inv?.ref,
-    inv?.paid ? 'paid' : 'unpaid',
-    jobConfirmed(job) === true ? 'confirmed' : jobConfirmed(job) === false ? 'unconfirmed' : '',
-    jobAgencyRef(job),
-  ].filter(Boolean).join(' ').toLowerCase();
+  const inv  = jobInvoice(job);
+  const c    = job.contact || {};
+  const snap = job.contact_snapshot || {};
+  const st   = jobStatus(job);
+  const nameOf = o => (o && typeof o === 'object') ? o.name : o;
+  const certs  = Array.isArray(job.cert_type_ids) ? job.cert_type_ids.filter(x => typeof x === 'string') : [];
+  return _searchHaystack({
+    texts: [
+      job.job_no, job.reference, job.request_ref,
+      jobTitle(job), job.title, job.description, _jobDescOverride[job.id], jobNotes(job),
+      ...(Array.isArray(job.lines) ? job.lines.map(l => l && (l.description || l.name)) : []),
+      jobAddr(job),
+      jobCustomer(job), c.company, c.agency_name, snap.company,
+      jobAccess(job), jobTime(job),
+      job.jobType, job.type, job.category, job.trade,
+      ...certs, ...certs.map(s => s.replace(/_/g, ' ')),
+      engineer?.name, nameOf(job.engineer), ...(Array.isArray(job.engineers) ? job.engineers.map(nameOf) : []),
+      job.email, job.customer?.email, job.property?.email, c.email, snap.email,
+      st, st.replace(/_/g, ' '), STATUS_LABEL[st],
+      inv?.ref,
+      inv?.paid ? 'paid' : 'unpaid',
+      ...(Array.isArray(job.invoices) ? job.invoices.map(i => i && i.invoice_no) : []),
+      jobConfirmed(job) === true ? 'confirmed' : jobConfirmed(job) === false ? 'unconfirmed' : '',
+      jobAgencyRef(job),
+    ],
+    phones:    [jobPhone(job), c.phone, c.whatsapp, snap.phone],
+    postcodes: [job.property?.postcode, job.property?.address?.postcode],
+    amount:    job.price ?? job.amount ?? job.value ?? job.total,
+  });
 }
 
 function makeCopyCell(td, fullText) {
@@ -4335,7 +4425,7 @@ function renderMonth() {
       cell.appendChild(m);
     }
 
-    cell.addEventListener('click', () => { curDate=iso; curWeek=mondayOf(iso); switchView('day'); });
+    cell.addEventListener('click', () => { daySearch=''; curDate=iso; curWeek=mondayOf(iso); switchView('day'); });
     grid.appendChild(cell);
 
     cur.setDate(cur.getDate()+1);
@@ -6087,9 +6177,10 @@ async function init() {
   document.querySelectorAll('.app-settings-btn').forEach(b => b.addEventListener('click', () => openSettingsModal('api')));
 
   // Day nav
-  document.getElementById('day-prev').addEventListener('click', async () => { curDate=addDays(curDate,-1); await loadDay(); });
-  document.getElementById('day-next').addEventListener('click', async () => { curDate=addDays(curDate,1);  await loadDay(); });
-  document.getElementById('day-today').addEventListener('click', async () => { curDate=todayISO(); await loadDay(); });
+  // Changing the day clears the search box, so the next day never looks empty because of a leftover search
+  document.getElementById('day-prev').addEventListener('click', async () => { daySearch=''; curDate=addDays(curDate,-1); await loadDay(); });
+  document.getElementById('day-next').addEventListener('click', async () => { daySearch=''; curDate=addDays(curDate,1);  await loadDay(); });
+  document.getElementById('day-today').addEventListener('click', async () => { daySearch=''; curDate=todayISO(); await loadDay(); });
   document.getElementById('day-refresh').addEventListener('click', async () => { clearCache(); await loadDay(true); });
   document.getElementById('day-logout').addEventListener('click', logout);
   document.getElementById('day-add').addEventListener('click', openAddJob);
@@ -6343,7 +6434,7 @@ async function loadAllTimeView() {
   if (filterBar) {
     filterBar.innerHTML = `
       <div class="dfb-search">
-        <input type="text" id="dfb-q" class="dfb-inp" placeholder="Search address, client, ref, description, phone…">
+        <input type="text" id="dfb-q" class="dfb-inp" placeholder="Search address, client, job no, description, phone…" title="Searches the jobs loaded on this screen (the newest 500). Words can be in any order, and phone numbers and postcodes work however you type them.">
       </div>
       <span style="font-size:11px;color:var(--text2);white-space:nowrap;flex-shrink:0">
         <strong>${allJobs.length}</strong> total &nbsp;·&nbsp;
@@ -6635,11 +6726,11 @@ async function loadFailedJobsView() {
 
   /* ── 6. Filter ── */
   function applyFjFilter() {
-    const q = daySearch.toLowerCase().trim();
+    const q = parseSearchQuery(daySearch);
     const gtrVisible = new Map();
     _dayRowMeta.forEach(({ tr, gtr, searchText, job: jb }) => {
       let show = true;
-      if (q && !searchText.includes(q)) show = false;
+      if (q.length && !searchMatches(searchText, q, jb && jb.id)) show = false;
       if (show && _fjFilter !== 'all') {
         const qs = quoteMap.get(jb.id);
         show = qs?.state === _fjFilter;
