@@ -156,9 +156,8 @@ function _saveCertKeywords(map) {
 }
 function _autoDetectCerts() {
   const titleEl = document.getElementById('aj-title');
-  const descEl  = document.getElementById('aj-desc');
   if (!titleEl) return;
-  const text = ((titleEl.value || '') + ' ' + (descEl?.value || '')).toLowerCase();
+  const text = ((titleEl.value || '') + ' ' + _ajLines.map(r => r.d || '').join(' ')).toLowerCase();
   const kw = _loadCertKeywords();
   document.querySelectorAll('#aj-cert-grid .aj-cert').forEach(el => {
     const cid = el.dataset.id;
@@ -4360,6 +4359,47 @@ let _addJobEngineers  = [];          // [{id, name}] multi-engineer
 const _AJ_COMMON_CERTS = [/\beicr\b/, /\bgas\b/, /fire.?alarm/, /emerg/, /d[._ -]?eic/];
 let _ajMoreSync = null;              // refreshes the "More" button; set while the Add Job form is open
 
+// ── Add Job: work lines ───────────────────────────────────────────────────────
+// Each row is one piece of work. A row with an amount becomes an invoice line in the portal (like the portal's own
+// "Itemised lines"); every row also goes into the job description WITHOUT its amount, because engineers read that box.
+// If no row has an amount the job is saved the old way: description only, and the Amount box sets one price.
+let _ajLines = [{ d: '', q: '1', p: '' }];   // d = description, q = quantity, p = amount each (before VAT), all as typed
+
+const _ajNum = v => {                        // '£1,200.50' -> 1200.5   ''/blank -> null   'abc' -> NaN
+  const s = String(v ?? '').replace(/[£,\s]/g, '');
+  if (s === '') return null;
+  return /^-?(\d+\.?\d*|\.\d+)$/.test(s) ? parseFloat(s) : NaN;
+};
+const _ajMoney = n => (Math.round(n * 100) / 100).toFixed(2);
+
+// Turns the typed rows into what gets saved. Pure, so it can be tested without the page.
+function _ajBuild(rows) {
+  const out = { error: '', bad: new Set(), descLines: [], desc: '', lines: [], net: 0, used: 0 };
+  const fail = (i, msg) => { out.bad.add(i); if (!out.error) out.error = msg; };
+  rows.forEach((r, i) => {
+    const n = i + 1;
+    const text = String(r.d || '').replace(/\s+/g, ' ').trim();
+    const price = _ajNum(r.p), qty = _ajNum(r.q);
+    if (!text && (price === null || price === 0)) return;                    // empty row
+    out.used++;
+    if (Number.isNaN(price))        { fail(i, `Line ${n}: the amount is not a number`); return; }
+    if (price !== null && price < 0) { fail(i, `Line ${n}: the amount cannot be negative`); return; }
+    const priced = price !== null && price > 0;                              // £0 or blank = not billed, description only
+    if (priced && !text)            { fail(i, `Line ${n} has an amount but no description - the portal needs one`); return; }
+    if (priced && qty !== null && !(qty > 0)) { fail(i, `Line ${n}: quantity must be more than zero`); return; }
+    const q = qty !== null && qty > 0 ? qty : 1;
+    out.descLines.push((q !== 1 ? `${q} x ` : '') + text);                   // quantity helps the engineer, the amount never goes here
+    if (priced) {
+      const unit = Math.round(price * 100) / 100;
+      out.lines.push({ description: text, qty: q, unitPrice: unit });
+      out.net += Math.round(q * unit * 100) / 100;
+    }
+  });
+  out.net = Math.round(out.net * 100) / 100;
+  out.desc = out.descLines.join('\n');
+  return out;
+}
+
 async function _loadJobOptions() {
   if (_jobOptions) return _jobOptions;
   try { _jobOptions = await trpcQuery('settings.jobOptions'); } catch(e) {}
@@ -4392,6 +4432,20 @@ function _injectAddJobCSS() {
     .aj-qb:hover{border-color:var(--red);color:var(--red)}
     .aj-qb.on{background:var(--red);border-color:var(--red);color:#fff}
     .aj-qb:disabled{opacity:.6;cursor:wait}
+    .aj-lh,.aj-ln{display:grid;grid-template-columns:minmax(0,1fr) 46px 84px 26px;gap:5px;align-items:start}
+    .aj-lh{font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--text3);padding:0 2px}
+    .aj-lh span:nth-child(2),.aj-lh span:nth-child(3){text-align:center}
+    .aj-lines{display:flex;flex-direction:column;gap:5px}
+    .aj-ln-d{resize:none;overflow:hidden;min-height:36px;line-height:1.25}
+    .aj-ln-q{height:36px;text-align:center;padding-left:3px!important;padding-right:3px!important}
+    .aj-ln-p{height:36px;text-align:right}
+    .aj-ln-x{height:36px;border:none;background:none;color:var(--text3);cursor:pointer;font-size:13px;border-radius:6px;font-family:inherit}
+    .aj-ln-x:hover{background:rgba(239,68,68,.18);color:var(--text1)}
+    .aj-ln-bad{border-color:var(--red)!important}
+    .aj-lines-foot{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:2px}
+    .aj-lines-net{font-size:12px;font-weight:700;color:var(--text1)}
+    .aj-lines-hint{font-size:11px;color:var(--text2);line-height:1.35}
+    #aj-amount[readonly]{opacity:.7;cursor:not-allowed}
     .aj-aikey{margin-top:6px;padding:7px 9px;border:1px solid var(--border);border-radius:8px;background:var(--bg3);font-size:11px;color:var(--text2);flex-direction:column;gap:5px}
     .aj-aikey-row{display:flex;gap:6px;align-items:center}
     .aj-aikey-row .inp{flex:1;font-size:12px;padding:5px 8px;-webkit-text-security:disc}
@@ -4624,6 +4678,7 @@ async function openAddJob() {
   _addJobPropertyId = null;
   _addJobCertTypes  = new Set();
   _addJobEngineers  = [];
+  _ajLines          = [{ d: '', q: '1', p: '' }];
   _injectAddJobCSS();
 
   const opts = await _loadJobOptions();
@@ -4714,12 +4769,18 @@ async function openAddJob() {
           </div>
           <div class="aj-fg">
             <div class="aj-fl aj-fl-quick">
-              <span>Description / Invoice line</span>
+              <span>Work lines <span style="font-weight:400;text-transform:none;letter-spacing:0">- the engineer reads these</span></span>
               <span class="aj-quick">
-                <button type="button" class="aj-qb" id="aj-rewrite" title="Rewrite as bullet points. Long text becomes a short summary plus bullet points. Uses Gemini AI once a key is saved, otherwise a built-in tidy">✨ Rewrite</button>
+                <button type="button" class="aj-qb" id="aj-rewrite" title="Tidies the lines: ALL CAPS becomes normal text, and a long line with no amount is split into separate lines. Lines with an amount are never split. Uses Gemini AI once a key is saved, otherwise a built-in tidy">✨ Rewrite</button>
               </span>
             </div>
-            <textarea class="inp" id="aj-desc" rows="2" placeholder="Details for this job…" style="resize:vertical;min-height:44px"></textarea>
+            <div class="aj-lh"><span>Description</span><span>Qty</span><span>£ each</span><span></span></div>
+            <div class="aj-lines" id="aj-lines"></div>
+            <div class="aj-lines-foot">
+              <button type="button" class="aj-qb" id="aj-addline">+ Add line</button>
+              <span class="aj-lines-net" id="aj-lines-net"></span>
+            </div>
+            <div class="aj-lines-hint" id="aj-lines-hint"></div>
             <div class="aj-aikey" id="aj-aikey" style="display:none">
               <span>Paste your Gemini key once to switch on AI rewrite (or add it under ⚙ Settings at the bottom right). It stays on this device.</span>
               <div class="aj-aikey-row">
@@ -4744,6 +4805,7 @@ async function openAddJob() {
             <div class="aj-fg" style="flex:1">
               <div class="aj-fl">Amount (£)</div>
               <input class="inp" type="number" id="aj-amount" placeholder="0.00" step="0.01" min="0">
+              <div class="aj-lines-hint" id="aj-amount-note" style="display:none">Total of the work lines, before VAT</div>
             </div>
             <div class="aj-fg" style="flex:2">
               <div class="aj-fl">Access Notes</div>
@@ -4885,7 +4947,6 @@ async function openAddJob() {
   document.getElementById('btn-add-save').addEventListener('click', saveJob);
 
   document.getElementById('aj-title').addEventListener('input', _autoDetectCerts);
-  document.getElementById('aj-desc').addEventListener('input', _autoDetectCerts);
 
   // Quick title buttons: fill the title like typing it, and show which one is in use
   const quickBtns = document.querySelectorAll('.aj-quick-title .aj-qb');
@@ -4901,40 +4962,151 @@ async function openAddJob() {
     t.focus();
   }));
 
-  // Rewrite button on the description: one click tidies it, the same button then undoes it
-  const rwBtn = document.getElementById('aj-rewrite'), descEl = document.getElementById('aj-desc');
-  let rwOriginal = null, rwSelf = false, rwBusy = false;
+  // ── Work lines: one row per piece of work (see _ajBuild for what gets saved) ──
+  const linesEl = document.getElementById('aj-lines'), amtEl = document.getElementById('aj-amount');
+  const hintEl  = document.getElementById('aj-lines-hint'), netEl = document.getElementById('aj-lines-net');
+  const amtNote = document.getElementById('aj-amount-note');
+  const rwBtn   = document.getElementById('aj-rewrite');
+  let rwOriginal = null, rwBusy = false, amtUser = '';
   const rwReset = () => { rwOriginal = null; rwBtn.textContent = '✨ Rewrite'; };
-  const rwFlash = msg => { rwBtn.textContent = msg; setTimeout(() => { if (rwOriginal === null) rwBtn.textContent = '✨ Rewrite'; }, 1800); };
-  const rwSet   = v => {
-    rwSelf = true; descEl.value = v; descEl.dispatchEvent(new Event('input', { bubbles: true })); rwSelf = false;
-    descEl.style.height = 'auto'; descEl.style.height = Math.min(descEl.scrollHeight + 2, 280) + 'px';
+  const touched = () => { if (rwOriginal !== null) rwReset(); };       // any edit by hand makes Undo stale
+  const grow = ta => { if (!ta.scrollHeight) return; ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight + 2, 200) + 'px'; };
+  const rowHtml = (r, i) => `<div class="aj-ln" data-i="${i}">
+      <textarea class="inp aj-ln-d" rows="1" placeholder="e.g. EICR - 3 bed house" aria-label="Line ${i + 1} description">${esc(r.d)}</textarea>
+      <input class="inp aj-ln-q" inputmode="decimal" value="${esc(r.q)}" aria-label="Line ${i + 1} quantity" title="Quantity">
+      <input class="inp aj-ln-p" inputmode="decimal" value="${esc(r.p)}" placeholder="£" aria-label="Line ${i + 1} amount each, before VAT" title="Amount each, before VAT. Leave empty for description only">
+      <button type="button" class="aj-ln-x" aria-label="Remove line ${i + 1}" title="Remove line">✕</button>
+    </div>`;
+
+  // Recalculates the hint, the net total, the Amount box and the ticked certificate types after any change
+  const linesSync = () => {
+    const b = _ajBuild(_ajLines);
+    linesEl.querySelectorAll('.aj-ln').forEach((row, i) =>
+      row.querySelectorAll('.inp').forEach(el => el.classList.toggle('aj-ln-bad', b.bad.has(i))));
+    netEl.textContent = b.lines.length ? `Net £${_ajMoney(b.net)} · VAT added on the invoice` : '';
+    hintEl.style.color = b.error ? 'var(--red)' : '';
+    hintEl.textContent = b.error
+      || (!b.used            ? 'A line with an amount is billed as its own invoice line. Lines without an amount are just the description, and the Amount box below sets one price.'
+        : !b.lines.length    ? 'No amounts on the lines: they go in the description only, and the Amount box below sets one price.'
+        : b.lines.length === b.used ? 'Every line has an amount: each is billed as its own invoice line. Amounts are not written in the description.'
+        : 'Lines with an amount are billed. Lines without one stay in the description only and are not billed.');
+    if (b.lines.length) {
+      if (!amtEl.readOnly) amtUser = amtEl.value;
+      amtEl.readOnly = true; amtEl.value = _ajMoney(b.net); amtNote.style.display = '';
+    } else if (amtEl.readOnly) {
+      amtEl.readOnly = false; amtEl.value = amtUser; amtNote.style.display = 'none';
+    }
+    _autoDetectCerts();
   };
-  descEl.addEventListener('input', () => { if (!rwSelf && rwOriginal !== null) rwReset(); });
-  // With a Gemini key saved on this device the rewrite is done by AI; without one, or if the AI call fails or
-  // changes a number, the built-in tidy is used instead, so the button always does something useful.
+  const linesRender = focusAt => {
+    if (!_ajLines.length) _ajLines.push({ d: '', q: '1', p: '' });
+    linesEl.innerHTML = _ajLines.map(rowHtml).join('');
+    linesEl.querySelectorAll('.aj-ln-d').forEach(grow);
+    linesSync();
+    if (focusAt !== undefined) {
+      const t = linesEl.querySelectorAll('.aj-ln-d')[Math.max(0, Math.min(focusAt, _ajLines.length - 1))];
+      if (t) { t.focus(); t.setSelectionRange(t.value.length, t.value.length); }
+    }
+  };
+  const rowIndex = el => +el.closest('.aj-ln').dataset.i;
+
+  linesEl.addEventListener('input', e => {
+    const el = e.target, row = el.closest('.aj-ln');
+    if (!row) return;
+    const r = _ajLines[+row.dataset.i];
+    if (el.classList.contains('aj-ln-d')) { r.d = el.value; grow(el); }
+    else if (el.classList.contains('aj-ln-q')) r.q = el.value;
+    else if (el.classList.contains('aj-ln-p')) r.p = el.value;
+    touched(); linesSync();
+  });
+  linesEl.addEventListener('keydown', e => {
+    const el = e.target, row = el.closest && el.closest('.aj-ln');
+    if (!row) return;
+    const i = +row.dataset.i, r = _ajLines[i];
+    if (e.key === 'Enter') {                                     // Enter goes to the next line, starting one if this is the last
+      e.preventDefault();
+      if (i === _ajLines.length - 1) {
+        if (!String(r.d || '').trim() && !String(r.p || '').trim()) return;     // do not stack blank lines
+        _ajLines.push({ d: '', q: '1', p: '' }); touched(); linesRender(i + 1);
+      } else linesEl.querySelectorAll('.aj-ln-d')[i + 1].focus();
+    } else if (e.key === 'Backspace' && el.classList.contains('aj-ln-d') && !el.value && !String(r.p || '').trim() && _ajLines.length > 1) {
+      e.preventDefault();                                        // Backspace on a blank line removes it
+      _ajLines.splice(i, 1); touched(); linesRender(i - 1);
+    }
+  });
+  linesEl.addEventListener('click', e => {
+    const x = e.target.closest && e.target.closest('.aj-ln-x');
+    if (!x) return;
+    const i = rowIndex(x);
+    _ajLines.splice(i, 1); touched(); linesRender(_ajLines.length ? Math.max(0, i - 1) : 0);
+  });
+  // Pasting several lines (for example a list from a message) makes one row each; "- £60" or "£60" at the end of a line becomes its amount
+  linesEl.addEventListener('paste', e => {
+    const ta = e.target.closest && e.target.closest('.aj-ln-d');
+    if (!ta) return;
+    const txt = (e.clipboardData || window.clipboardData)?.getData('text') || '';
+    if (!/\r?\n/.test(txt.trim())) return;                       // one line pastes as normal
+    const items = txt.split(/\r?\n/).map(l => l.replace(/^\s*(?:[-•*·–]|\d+[.)])\s+/, '').trim()).filter(Boolean).map(l => {
+      const m = l.match(/^(.*?)\s*(?:[-–—:]\s*)?£\s*(\d[\d,]*(?:\.\d{1,2})?)\s*$/);
+      return m && m[1].trim() ? { d: m[1].trim(), q: '1', p: m[2].replace(/,/g, '') } : { d: l, q: '1', p: '' };
+    });
+    if (items.length < 2) return;
+    e.preventDefault();
+    const i = rowIndex(ta), cur = _ajLines[i];
+    if (!String(cur.d || '').trim() && !String(cur.p || '').trim()) _ajLines.splice(i, 1, ...items);
+    else _ajLines.splice(i + 1, 0, ...items);
+    touched(); linesRender(i + items.length);
+  });
+  document.getElementById('aj-addline').addEventListener('click', () => {
+    _ajLines.push({ d: '', q: '1', p: '' }); touched(); linesRender(_ajLines.length - 1);
+  });
+  linesRender();
+
+  // Rewrite: one click tidies the lines, the same button then undoes it. Lines with an amount or a quantity are only
+  // tidied (never split or merged, so an amount can never end up on the wrong words); a plain line is rewritten and
+  // may become several lines. With a Gemini key saved on this device AI does the rewriting; without one, or if the
+  // AI call fails or changes a number, the built-in tidy is used, so the button always does something useful.
   const keyRow = document.getElementById('aj-aikey'), keyIn = document.getElementById('aj-aikey-in');
+  const rwFlash = msg => { rwBtn.textContent = msg; setTimeout(() => { if (rwOriginal === null) rwBtn.textContent = '✨ Rewrite'; }, 1800); };
   const rwRun = async () => {
     if (rwBusy) return;
-    if (rwOriginal !== null) { rwSet(rwOriginal); rwReset(); return; }
-    const before = descEl.value;
-    if (!before.trim()) { rwFlash('Type the details first'); descEl.focus(); return; }
-    let after = null, why = '';
+    if (rwOriginal !== null) { _ajLines = JSON.parse(rwOriginal); rwReset(); linesRender(); return; }
+    const before = JSON.stringify(_ajLines);
+    if (!_ajLines.some(r => String(r.d || '').trim())) { rwFlash('Type the details first'); linesEl.querySelector('.aj-ln-d')?.focus(); return; }
     const key = String((await store.get('gemini_key')).gemini_key || '').trim();
-    if (key) {
-      rwBusy = true; rwBtn.disabled = true; rwBtn.textContent = '✨ Rewriting…';
-      try { after = await _aiRewriteDescription(before, key); }
-      catch (e) { why = e.message || 'AI unavailable'; if (e.code === 'key') keyRow.style.display = 'flex'; }
-      rwBusy = false; rwBtn.disabled = false; rwBtn.textContent = '✨ Rewrite';
-      if (descEl.value !== before) return;               // they kept typing while it ran: leave their text alone
-    } else keyRow.style.display = 'flex';
-    const viaAI = after !== null;
-    if (!viaAI) after = _rwRewrite(before);
+    let useAI = !!key, viaAI = false, why = '';
+    if (key) { rwBusy = true; rwBtn.disabled = true; rwBtn.textContent = '✨ Rewriting…'; }
+    else keyRow.style.display = 'flex';
+    const nums = s => (String(s).match(/\d+/g) || []).sort().join(',');
+    const next = [];
+    for (const r of _ajLines) {
+      const text = String(r.d || '').trim();
+      if (!text) { next.push(r); continue; }
+      const pv = _ajNum(r.p), qv = _ajNum(r.q);
+      const plain = (pv === null || pv === 0) && (qv === null || qv === 1);
+      if (!plain) {                                               // keeps its place: only fix the case and spacing
+        const letters = text.replace(/[^A-Za-z]/g, '');
+        const shout = letters.length > 3 && text.replace(/[^A-Z]/g, '').length / letters.length > 0.7;
+        const t = _rwCase(text, shout);
+        next.push(nums(t) === nums(text) ? { ...r, d: t } : r);
+        continue;
+      }
+      let out = null;
+      if (useAI) {
+        try { out = await _aiRewriteDescription(text, key); viaAI = true; }
+        catch (e) { why = why || e.message || 'AI unavailable'; if (e.code === 'key') keyRow.style.display = 'flex'; if (e.code) useAI = false; }
+      }
+      if (out === null) out = _rwRewrite(text);
+      const parts = out === null ? [] : out.split('\n').map(l => l.replace(/^\s*-\s+/, '').trim()).filter(Boolean);
+      if (!parts.length) next.push(r);                            // could not tidy safely: leave the line as typed
+      else parts.forEach(p => next.push({ d: p, q: '1', p: '' }));
+    }
+    if (rwBusy) { rwBusy = false; rwBtn.disabled = false; rwBtn.textContent = '✨ Rewrite'; }
+    if (JSON.stringify(_ajLines) !== before) return;               // they kept typing while it ran: leave their lines alone
     if (why) setStatus(`AI rewrite not used (${why}) - built-in tidy instead`, false);
-    if (after === null) { rwFlash('Could not tidy safely'); return; }
-    if (after === before.trim()) { rwFlash('Already tidy'); return; }
-    rwOriginal = before; rwSet(after); rwBtn.textContent = '↶ Undo';
-    if (viaAI) setStatus('Rewritten with Gemini AI');
+    if (JSON.stringify(next) === before) { rwFlash('Already tidy'); return; }
+    rwOriginal = before; _ajLines = next; linesRender(); rwBtn.textContent = '↶ Undo';
+    if (viaAI && !why) setStatus('Rewritten with Gemini AI');
   };
   rwBtn.addEventListener('click', rwRun);
   const keySave = async () => {
@@ -5664,12 +5836,14 @@ async function saveJob() {
   const address  = document.getElementById('aj-addr')?.value.trim()      || '';
   const postcode = document.getElementById('aj-pc')?.value.trim()        || '';
   const title    = document.getElementById('aj-title')?.value.trim()     || '';
-  const desc     = document.getElementById('aj-desc')?.value.trim()      || '';
+  const built    = _ajBuild(_ajLines);                 // the work lines: description text + any invoice lines
+  const desc     = built.desc;                         // every line, never with an amount in it
   const trade    = document.getElementById('aj-trade')?.value            || '';
   const priority = document.getElementById('aj-prio')?.value             || 'normal';
   const date     = document.getElementById('aj-date')?.value             || '';
   const time     = document.getElementById('aj-time')?.value             || '';
-  const amount   = document.getElementById('aj-amount')?.value           || '';
+  // With priced lines the price is their total and is sent as the lines (like the portal's own form), so the Amount box is ignored
+  const amount   = built.lines.length ? '' : (document.getElementById('aj-amount')?.value || '');
   const access   = document.getElementById('aj-access')?.value.trim()    || '';
   const notes    = document.getElementById('aj-notes')?.value.trim()     || '';
   const newName  = document.getElementById('aj-new-name')?.value.trim()  || '';
@@ -5680,6 +5854,7 @@ async function saveJob() {
 
   if (!title) { _err('Job Title is required'); return; }
   if (!date)  { _err('Date is required'); return; }
+  if (built.error) { _err(built.error); return; }
 
   const certArr  = [..._addJobCertTypes];
 
@@ -5770,6 +5945,7 @@ async function saveJob() {
       ...(trade                 ? {trade}                                    : {}),
       ...(priority              ? {priority}                                 : {}),
       ...(amount                ? {price: parseFloat(amount)}                : {}),
+      ...(built.lines.length    ? {lines: built.lines}                       : {}),
       ...(access                ? {accessNotes: access}                      : {}),
       ...(notes                 ? {notes}                                    : {}),
       ...(_addJobEngineers.length ? {engineerId: _addJobEngineers[0].id}    : {}),
@@ -5786,10 +5962,40 @@ async function saveJob() {
     updateFields.confirmed = true;
     await trpcMutate('jobs.update', { id: jobId, ...updateFields });
 
+    // Invoice lines: read the job back and check the portal really kept them (the create call is not known to
+    // report back if it ignores them). If none were kept, add them once; if they differ, say so instead of hiding it.
+    let statusMsg = 'Job added ✓', statusOk = true;
+    if (built.lines.length) {
+      if (btn) btn.textContent = 'Checking lines…';
+      const readBack = async () => {
+        const g = await trpcQuery('jobs.get', { id: jobId });
+        const saved = (g?.job?.lines || []).filter(l => l.kind !== 'material');
+        const net = saved.reduce((s, l) => s + (Number(l.line_total) || Number(l.qty) * Number(l.unit_price) || 0), 0);
+        return { n: saved.length, net: Math.round(net * 100) / 100 };
+      };
+      const same = c => c.n === built.lines.length && Math.abs(c.net - built.net) < 0.005;
+      try {
+        let c = await readBack();
+        if (!same(c) && c.n === 0) { await trpcMutate('jobs.update', { id: jobId, lines: built.lines }); c = await readBack(); }
+        if (same(c)) statusMsg = `Job added ✓ - ${c.n} invoice line${c.n === 1 ? '' : 's'}, net £${_ajMoney(c.net)} + VAT`;
+        else {
+          statusMsg = `Job added, but the portal kept ${c.n} invoice line${c.n === 1 ? '' : 's'} (net £${_ajMoney(c.net)}) instead of ${built.lines.length} (net £${_ajMoney(built.net)}) - please open the job in the portal and check its lines`;
+          statusOk = false;
+        }
+      } catch (e) {
+        statusMsg = 'Job added, but the invoice lines could not be double-checked - please open the job in the portal and check them';
+        statusOk = false;
+      }
+    }
+
     closeAddJob();
     clearCache();
     await switchView(view);
-    setStatus('Job added ✓');
+    setStatus(statusMsg, statusOk);
+    if (!statusOk) alert(statusMsg);                                  // a warning must not disappear when the list reloads
+    else if (built.lines.length) setTimeout(() => {                   // the reload replaces the status text: show the line summary again once
+      if (/^Loaded/.test(document.getElementById('stxt-d')?.textContent || '')) setStatus(statusMsg);
+    }, 1500);
   } catch(e) {
     _err('Failed: ' + e.message);
     if (btn) { btn.disabled = false; btn.textContent = 'Add to Portal'; }
@@ -5801,6 +6007,7 @@ function closeAddJob() {
   _addJobPropertyId = null;
   _addJobCertTypes  = new Set();
   _addJobEngineers  = [];
+  _ajLines          = [{ d: '', q: '1', p: '' }];
   document.getElementById('view-add').style.display = 'none';
 }
 
