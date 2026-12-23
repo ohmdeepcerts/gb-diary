@@ -3,6 +3,33 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<script>
+/* iPhone / iPad only: Safari throws away the portal sign-in cookie when the diary is opened from github.io
+   (it counts as a different website from the portal address). The same diary is served from the Cloudflare
+   address below, where the cookie is kept. Computers are never redirected. If that address does not answer
+   within 3.5 s the diary simply stays here. Add ?stay=1 to the link to stay on github.io. */
+(function () {
+  var root = document.documentElement;
+  try {
+    var WORKER = 'https://gb-diary-phone.gbmandeep.workers.dev';
+    var ua = navigator.userAgent || '';
+    var ios = /iPhone|iPod|iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+    if (!ios || location.hostname !== 'ohmdeepcerts.github.io' || location.pathname.indexOf('/gb-diary/') !== 0 || /[?&]stay=1(&|$)/.test(location.search)) return;
+    var target = WORKER + '/diary/' + location.pathname.slice('/gb-diary/'.length) + location.search + location.hash;
+    var decided = false;
+    root.style.visibility = 'hidden';
+    var stay = function () { if (decided) return; decided = true; root.style.visibility = ''; };
+    var go = function () { if (decided) return; decided = true; location.replace(target); };
+    var probe = document.createElement('link');
+    probe.rel = 'stylesheet';
+    probe.href = WORKER + '/diary/mobile.css?v=20261224a';
+    probe.onload = go;
+    probe.onerror = stay;
+    document.head.appendChild(probe);
+    setTimeout(stay, 3500);
+  } catch (e) { root.style.visibility = ''; }
+})();
+</script>
 <meta name="theme-color" content="#E1251B">
 <title>GB Diary</title>
 <style>
