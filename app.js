@@ -3926,14 +3926,11 @@ function _qbBuildEditorPanel() {
       const allPhotos = (_qbJobData?.attachments || []).filter(a => a.kind?.startsWith('photo') || a.kind === 'signature');
       const selPhotos = allPhotos.filter(a => _qbPhotosSelected.has(a.id));
       const _q = _qbQuotation;
-      const _contactName = _q?.contact?.name || cust || '';
-      const _contactAddr = [_q?.contact?.address, _q?.contact?.postcode].filter(Boolean).join(', ') || addr || '';
-      const _propAddr    = [_q?.property?.address, _q?.property?.postcode].filter(Boolean).join(', ') || addr || '';
+      const _qNo = _q?.quote_no || 'QUO-DRAFT';
       await _qbDownloadPdf({
-        quoteNo: _q?.quote_no || 'QUO-DRAFT',
-        jobNo: job.job_no || '',
-        customer: _contactName, contactAddr: _contactAddr, propertyAddr: _propAddr,
-        lines, vatRate: vatR, message: msg, date: today,
+        quoteNo: _qNo,
+        hdr: await _qbHeaderInput(job, _q, _qNo),
+        lines, vatRate: vatR, message: msg,
       }, selPhotos);
     } catch(e) { setStatus('PDF error: ' + e.message, false); }
     pdfBtn.disabled = false; pdfBtn.textContent = '📄 Download PDF';
@@ -3953,16 +3950,14 @@ function _qbBuildEditorPanel() {
       const selPhotos = allPhotos.filter(a => _qbPhotosSelected.has(a.id));
       const _q = _qbQuotation;
       const _contactName = _q?.contact?.name || cust || '';
-      const _contactAddr = [_q?.contact?.address, _q?.contact?.postcode].filter(Boolean).join(', ') || addr || '';
-      const _propAddr    = [_q?.property?.address, _q?.property?.postcode].filter(Boolean).join(', ') || addr || '';
       const qNo = _q?.quote_no || 'QUO-DRAFT';
 
       // Step 1: auto-download the quotation HTML to Downloads (no print dialog)
       setStatus('Saving quotation to Downloads…');
       await _qbDownloadPdf({
-        quoteNo: qNo, jobNo: job.job_no || '',
-        customer: _contactName, contactAddr: _contactAddr, propertyAddr: _propAddr,
-        lines, vatRate: vatR, message: msg, date: today,
+        quoteNo: qNo,
+        hdr: await _qbHeaderInput(job, _q, qNo),
+        lines, vatRate: vatR, message: msg,
       }, selPhotos, { download: true });
 
       // Step 2: open WhatsApp with pre-filled message
@@ -4108,7 +4103,41 @@ async function _qbFetchImageAsBase64(url) {
   });
 }
 
+// What the portal prints in a quotation's header: the quote's own client with their full details (the quotation list
+// only carries name, company and email, so the rest comes from the client's record), the works address, and the
+// quotation's own dates. Never throws: if the client record cannot be read it uses what the job already holds.
+async function _qbHeaderInput(job, q, quoteNo) {
+  job = job || {};
+  const jc = job.contact || {}, snap = job.contact_snapshot || {};
+  const jobContactId = job.contact_id || jc.id || null;
+  const contactId = q?.contact_id || q?.contact?.id || jobContactId;
+  const sameAsJob = !contactId || contactId === jobContactId;
+  let full = null;
+  if (contactId) { try { full = await trpcQuery('directory.contacts.byId', { contactId }); } catch (_) { full = null; } }
+  const pick = (...v) => { const hit = v.find(x => x != null && x !== false && String(x).trim() !== ''); return hit == null ? '' : String(hit); };
+  // The client's own record is what the portal prints, blanks included; the job's copy is only a stand-in
+  const c = full || {
+    name:    pick(q?.contact?.name,    sameAsJob && (jc.name || snap.name)),
+    company: pick(q?.contact?.company, sameAsJob && (jc.company || snap.company)),
+    email:   pick(q?.contact?.email,   sameAsJob && (jc.email || snap.email)),
+    phone:   sameAsJob ? pick(jc.phone, snap.phone) : '',
+    address: sameAsJob ? pick(snap.address) : '',
+    postcode: '',
+  };
+  const prop = q?.property || job.property || {};
+  return {
+    quoteNo, jobNo: job.job_no || '',
+    sentAt: q?.sent_at || null,
+    createdAt: q?.created_at || new Date().toISOString(),
+    acceptedAt: q?.accepted_at || null,
+    contact: { name: pick(c.name), company: pick(c.company), email: pick(c.email), phone: pick(c.phone), address: pick(c.address), postcode: pick(c.postcode) },
+    property: { address: pick(prop.address), postcode: pick(prop.postcode) },
+  };
+}
+
 async function _qbDownloadPdf(meta, selectedPhotos, opts = {}) {
+  // The header is drawn by quote-header.js so it matches the portal's own quotation PDF exactly
+  if (typeof qbHeaderHtml !== 'function' || !meta.hdr) throw new Error('quotation header did not load — reload the page and try again');
   setStatus('Opening PDF…');
   const photoData = selectedPhotos.map(a => ({
     photoId: a.id,
@@ -4156,7 +4185,7 @@ async function _qbDownloadPdf(meta, selectedPhotos, opts = {}) {
   ];
 
   const photosSection = orderedPhotos.length ? `
-    <div style="page-break-before:always;padding:32px 36px 40px;font-family:-apple-system,'Helvetica Neue',Arial,sans-serif">
+    <div style="page-break-before:always;padding:32px 0 40px;font-family:-apple-system,'Helvetica Neue',Arial,sans-serif">
       <div style="font-size:13px;font-weight:800;text-transform:uppercase;color:#1a1a1a;margin-bottom:8px;letter-spacing:0.5px">Photo Appendix</div>
       <div style="height:1px;background:#E1251B;margin-bottom:20px"></div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px">
@@ -4172,25 +4201,22 @@ async function _qbDownloadPdf(meta, selectedPhotos, opts = {}) {
       </div>
     </div>` : '';
 
-  const logoSvg = `<svg viewBox="0 0 88 68" xmlns="http://www.w3.org/2000/svg" width="88" height="68">
-    <rect x="0" y="0" width="66" height="55" rx="3" fill="#E1251B"/>
-    <text x="33" y="41" font-family="Arial Black,Arial,sans-serif" font-size="28" font-weight="900" fill="white" text-anchor="middle" dominant-baseline="auto">GB</text>
-    <text x="33" y="66" font-family="Arial,sans-serif" font-size="6" fill="#333" text-anchor="middle" letter-spacing="0.8">ELECTRICAL ENGINEERING LTD</text>
-  </svg>`;
-
   const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <title>${esc(meta.quoteNo)}</title>
 <style>
+${QB_HDR_FONT_CSS}
 * { box-sizing: border-box; margin: 0; padding: 0; }
 body {
   font-family: -apple-system, 'Helvetica Neue', Arial, sans-serif;
   color: #1a1a1a; background: #fff;
-  max-width: 820px; margin: 0 auto; padding: 32px 36px 48px;
+  /* 681px is the portal's quotation width: with the page margins below the header lands exactly where the portal's PDF has it */
+  width: 681px; margin: 0 auto; padding: 0 0 48px;
   font-size: 12px; line-height: 1.45;
 }
+${QB_HDR_CSS}
 .print-bar {
   position: fixed; top: 0; left: 0; right: 0;
   background: #1f2937; padding: 9px 20px;
@@ -4203,10 +4229,10 @@ body {
 .print-btn:hover { background: #c01f17; }
 .print-note { color: rgba(255,255,255,0.65); font-size: 12px; }
 body { padding-top: 62px; }
+@page { margin: 54px 55px 68px 57px; size: A4; }
 @media print {
-  body { padding-top: 32px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { margin: 0; padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .print-bar { display: none !important; }
-  @page { margin: 14mm 12mm; size: A4; }
 }
 </style>
 </head>
@@ -4217,56 +4243,8 @@ body { padding-top: 62px; }
   <span class="print-note">Use Print → Save as PDF</span>
 </div>
 
-<!-- HEADER -->
-<table style="width:100%;border-collapse:collapse;margin-bottom:10px">
-  <tr>
-    <td style="vertical-align:middle;padding-right:18px;width:96px">${logoSvg}</td>
-    <td style="vertical-align:top;padding-top:3px">
-      <div style="font-size:15px;font-weight:700;color:#1a1a1a;margin-bottom:4px">GB Electrical</div>
-      <div style="font-size:10.5px;color:#555;line-height:1.65">
-        7 Mill Lane, Chadwell Heath, Romford, Essex, RM6 6TT<br>
-        07865753925 · Compliance@gbelectricals.co.uk
-      </div>
-    </td>
-    <td style="vertical-align:top;text-align:right;padding-top:2px">
-      <div style="font-size:34px;font-weight:900;color:#E1251B;letter-spacing:-0.5px;line-height:1">QUOTATION</div>
-      <div style="font-size:11px;color:#555;margin-top:5px">QUOTATION NO.&nbsp;<strong style="color:#1a1a1a">${esc(meta.quoteNo)}</strong></div>
-    </td>
-  </tr>
-</table>
-
-<!-- Red rule -->
-<div style="height:1.5px;background:#E1251B;margin-bottom:7px"></div>
-
-<!-- Company no -->
-<div style="font-size:10px;color:#999;margin-bottom:14px">Company No. 15476506</div>
-
-<!-- 3-column info -->
-<table style="width:100%;border-collapse:collapse;margin-bottom:16px">
-  <tr style="vertical-align:top">
-    <td style="width:37%;padding-right:14px;border-right:1px solid #e5e7eb;padding-bottom:6px">
-      <div style="font-size:8.5px;color:#888;font-weight:700;text-transform:uppercase;letter-spacing:0.7px;margin-bottom:6px">QUOTATION FOR</div>
-      ${meta.customer ? `<div style="font-size:12px;font-weight:700;color:#1a1a1a;margin-bottom:3px">${esc(meta.customer)}</div>` : ''}
-      ${meta.contactAddr ? `<div style="font-size:11px;color:#333;line-height:1.5">${esc(meta.contactAddr)}</div>` : ''}
-    </td>
-    <td style="width:36%;padding:0 14px;border-right:1px solid #e5e7eb;padding-bottom:6px">
-      <div style="font-size:8.5px;color:#888;font-weight:700;text-transform:uppercase;letter-spacing:0.7px;margin-bottom:6px">WORKS TO BE CARRIED OUT AT</div>
-      ${meta.propertyAddr ? `<div style="font-size:11px;color:#333;line-height:1.5">${esc(meta.propertyAddr)}</div>` : ''}
-    </td>
-    <td style="width:27%;padding-left:14px;padding-bottom:6px">
-      <table style="width:100%;border-collapse:collapse">
-        <tr>
-          <td style="font-size:8.5px;color:#888;font-weight:700;text-transform:uppercase;letter-spacing:0.7px;padding-bottom:4px">QUOTATION DATE</td>
-          <td style="font-size:11px;font-weight:700;color:#1a1a1a;text-align:right;padding-bottom:4px">${esc(meta.date)}</td>
-        </tr>
-        ${meta.jobNo ? `<tr>
-          <td style="font-size:8.5px;color:#888;font-weight:700;text-transform:uppercase;letter-spacing:0.7px">JOB REF</td>
-          <td style="font-size:11px;font-weight:700;color:#1a1a1a;text-align:right">${esc(meta.jobNo)}</td>
-        </tr>` : ''}
-      </table>
-    </td>
-  </tr>
-</table>
+${qbHeaderHtml(qbHeaderData(meta.hdr), QB_LOGO_DATA_URI)}
+<div style="height:16px"></div>
 
 ${meta.message ? `<div style="background:#fafafa;border:1px solid #e5e7eb;padding:10px 14px;margin-bottom:14px;font-size:11px;color:#333;white-space:pre-wrap;line-height:1.5">${stylePicRefs(meta.message)}</div>` : ''}
 
