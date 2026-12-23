@@ -27,6 +27,10 @@ const store = {
   },
 };
 
+// Every job, kept in memory for the day search ("Other days"), the magnifier and the All jobs screen.
+// dirty = something was saved since the last load, so the copy is out of date (see loadAllJobsCache).
+const _allJobsCache = { records: null, at: 0, dirty: false, promise: null, error: null, failedAt: 0 };
+
 // ── tRPC ──────────────────────────────────────────────────────────────────────
 
 function extractData(payload) {
@@ -52,6 +56,7 @@ async function trpcMutate(proc, input = {}) {
     try { const j0 = await resp.json(); const j = Array.isArray(j0) ? j0[0] : j0; detail = j?.error?.json?.message || j?.error?.message || j?.message || JSON.stringify(j); } catch {}
     throw new Error(`HTTP ${resp.status}${detail ? ': ' + detail : ''}`);
   }
+  _allJobsCache.dirty = true;   // something was saved, so the kept copy of every job is now out of date
   return extractData(await resp.json());
 }
 
@@ -306,6 +311,7 @@ function _setLiveDot(on) {
 }
 
 let _inAllTimeView = false;
+let _atMode = '';   // which list screen is open on the Day page: 'all' (All jobs), 'failed' (Failed jobs) or '' (the day table)
 const _jobDescOverride = {}; // jobId → saved description, held until API propagates
 
 async function silentRefresh() {
@@ -1398,6 +1404,7 @@ async function exportJobsExcel() {
 
 async function loadDay(force=false) {
   _inAllTimeView = false;
+  _atMode = '';
   _dbgLogged = false;
   document.getElementById('day-label').textContent = fmtDay(curDate);
   const _dayBody = document.getElementById('day-body');
@@ -1457,7 +1464,7 @@ function buildDayFilterBar(lanes) {
 
   bar.innerHTML = `
     <div class="dfb-search">
-      <input type="text" id="dfb-q" class="dfb-inp" placeholder="Search address, client, job no, description, phone…" title="Searches the jobs on this screen. Words can be in any order, and phone numbers and postcodes work however you type them. To search every day, use the magnifier at the top." value="${esc(daySearch)}">
+      <input type="text" id="dfb-q" class="dfb-inp" placeholder="Search all days: address, client, job no, description, phone…" title="Looks through this day first, then every other day (those matches are listed under the table). Words can be in any order, and phone numbers and postcodes work however you type them." value="${esc(daySearch)}">
     </div>
     <select id="dfb-eng" class="dfb-sel" title="Filter by engineer">
       ${engs.map(e=>`<option value="${esc(e.id)}"${dayEngFilter===e.id?' selected':''}>${esc(e.name)}</option>`).join('')}
@@ -1473,6 +1480,8 @@ function buildDayFilterBar(lanes) {
     <span class="dfb-count" id="dfb-count"></span>`;
 
   document.getElementById('dfb-q').addEventListener('input', e => { daySearch = e.target.value; applyDayFilter(); });
+  // start loading every job as soon as the box is clicked, so the other days are ready by the time you have typed
+  document.getElementById('dfb-q').addEventListener('focus', () => _odLoad(false));
   document.getElementById('dfb-eng').addEventListener('change', e => { dayEngFilter = e.target.value; applyDayFilter(); });
   document.getElementById('dfb-apply').addEventListener('click', () => {
     dayFrom = document.getElementById('dfb-from').value;
@@ -1547,7 +1556,8 @@ function applyDayFilter() {
   // Count per-status for tab badges (ignoring the status filter itself)
   const statusCount = {};
   const gtrVisible = new Map();
-  _dayRowMeta.forEach(({ tr, gtr, engId, searchText, status }) => {
+  const gtrTotals = new Map();   // date bars on the All jobs screen: jobs and money still showing under each
+  _dayRowMeta.forEach(({ tr, gtr, engId, searchText, status, job }) => {
     let show = true;
     if (q.length && !searchMatches(searchText, q, tr.dataset.jobId)) show = false;
     if (dayEngFilter === '__none__' && engId) show = false;
@@ -1555,16 +1565,34 @@ function applyDayFilter() {
     // Count for tab badges before applying status filter
     if (show) statusCount[status] = (statusCount[status] || 0) + 1;
     if (dayStatusFilter && status !== dayStatusFilter) show = false;
-    tr.style.visibility = show ? '' : 'collapse';
-    if (show) { visible++; if (gtr) gtrVisible.set(gtr, true); }
+    // All jobs is a long list (every job): rows that are hidden are taken out of the layout completely, which is
+    // several times faster than collapsing them. The day table keeps collapse because its engineer cells span rows.
+    if (_atMode === 'all') tr.style.display = show ? '' : 'none';
+    else tr.style.visibility = show ? '' : 'collapse';
+    if (show) {
+      visible++;
+      if (gtr) {
+        gtrVisible.set(gtr, true);
+        if (gtr._tot && job) {
+          const t = gtrTotals.get(gtr) || { n: 0, sum: 0 };
+          t.n++; t.sum += jobAmountNum(job);
+          gtrTotals.set(gtr, t);
+        }
+      }
+    }
     else if (gtr && !gtrVisible.has(gtr)) gtrVisible.set(gtr, false);
   });
   // Show/hide group headers
   _dayRowMeta.forEach(({ gtr }) => {
     if (gtr) gtr.style.display = gtrVisible.get(gtr) ? '' : 'none';
   });
+  gtrTotals.forEach((t, gtr) => { gtr._tot.n.textContent = t.n; gtr._tot.sum.textContent = _fmtMoney(t.sum); });
   const el = document.getElementById('dfb-count');
-  if (el) el.textContent = q.length || dayEngFilter || dayStatusFilter ? `${visible} result${visible!==1?'s':''}` : '';
+  if (el) {
+    const txt = q.length || dayEngFilter || dayStatusFilter ? `${visible} result${visible!==1?'s':''}` : '';
+    el.dataset.base = txt;      // the "other days" list adds its own count after this
+    el.textContent = txt;
+  }
   // Update tab badge counts
   const total = Object.values(statusCount).reduce((a, b) => a + b, 0);
   DAY_STATUS_TABS.forEach(tab => {
@@ -1589,6 +1617,7 @@ function applyDayFilter() {
   if (cntEl) cntEl.textContent = visiblePool;
 
   if (_updateDayEngCells) _updateDayEngCells();
+  _odUpdate();   // the same words, looked for on every other day
 }
 
 function applyDayViewStyles() {
@@ -2324,6 +2353,7 @@ function dayRow(job, engineer, dateISO) {
         if (savBtn) { savBtn.textContent = '…'; savBtn.disabled = true; }
         try {
           await api.updateAmount(job.id, val);
+          job.price = val;   // keep our copy of the job in step, so the date bar totals follow
           const newDisp = `£${val.toFixed(2)}`;
           amtTd.dataset.raw = String(val);
           const sc2 = document.querySelector('.day-table-area');
@@ -2331,6 +2361,7 @@ function dayRow(job, engineer, dateISO) {
           amtTd.innerHTML = `<span class="amt-val">${newDisp}</span><span class="amt-edit-icon">✎</span>`;
           if (sc2) sc2.scrollTop = sy2;
           clearCache();
+          _refreshBannerTotals();
           setStatus(`Amount updated to ${newDisp} · ${now()}`);
         } catch(ex) {
           _saving = false;
@@ -6301,11 +6332,264 @@ async function _qbGeminiGenerateQuote(jobContext, apiKey) {
   }
 }
 
+/* ALLJOBS-START */
+// ── EVERY JOB, KEPT IN MEMORY ─────────────────────────────────────────────────
+// All jobs (about 1,700 now) are loaded in pages of 200, 10 pages at a time, and kept for two minutes. They feed the
+// "Other days" list under the day table, the magnifier and the All jobs screen.
+const ALLJOBS_TTL = 2 * 60 * 1000;
+
+function _jobDateKey(job) {
+  return (job.date || job.scheduledDate || job.scheduled_date || job.visitPlan?.date || '').slice(0, 10);
+}
+// The money amount shown in a row's Amount column (0 when the job has none)
+function jobAmountNum(job) {
+  const n = Number(job.price ?? job.amount ?? job.value ?? job.total);
+  return Number.isFinite(n) ? n : 0;
+}
+function _fmtMoney(n) {
+  return '£' + Number(n || 0).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+// One page of jobs. A failed page is asked for once more; a refused page size (HTTP 400) is reported as such.
+async function _jobPage(limit, offset) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const d = await trpcQuery('jobs.list', { limit, offset });
+      return Array.isArray(d) ? d : (d?.jobs || d?.items || []);
+    } catch (e) {
+      if (/HTTP 400/.test(String(e && e.message))) { e.code = 'REFUSED'; throw e; }
+      if (attempt >= 1) throw e;
+    }
+  }
+}
+// Every page, 10 at a time, until a page comes back short. Never hands back a part of the list as if it were all of it:
+// a short page that is followed by more jobs means the paging moved while we were loading, which is an error.
+async function _jobPages(limit) {
+  const WAVE = 10, MAX_WAVES = 25, rows = [];
+  for (let wave = 0; wave < MAX_WAVES; wave++) {
+    const pages = await Promise.all(Array.from({ length: WAVE }, (_, i) => _jobPage(limit, (wave * WAVE + i) * limit)));
+    let ended = false;
+    for (const p of pages) {
+      if (ended && p.length) { const err = new Error('The portal sent its jobs in pages of an unexpected size'); err.code = 'PAGES'; throw err; }
+      for (const j of p) rows.push(j);
+      if (p.length < limit) ended = true;
+    }
+    if (ended) return rows;
+  }
+  throw new Error('There are too many jobs to load in one go');
+}
+async function _fetchEveryJob() {
+  for (const limit of [200, 100, 50]) {
+    let tries = 0;
+    for (;;) {
+      try { return await _jobPages(limit); }
+      catch (e) {
+        if (e.code === 'REFUSED') break;                      // this page size is not allowed: try a smaller one
+        if (e.code === 'PAGES' && ++tries < 2) continue;      // the paging moved while loading: once more
+        throw e;
+      }
+    }
+  }
+  throw new Error('The portal would not send the jobs');
+}
+/* ALLJOBS-END */
+
+function _allJobsStale() {
+  const c = _allJobsCache;
+  return !c.records || c.dirty || (Date.now() - c.at > ALLJOBS_TTL);
+}
+
+// Every job as a list of records {id, job, eng, engId, status, date, text}. A load already under way is shared.
+// Nothing is reloaded while the copy is fresh, unless force is true.
+function loadAllJobsCache(force = false) {
+  const c = _allJobsCache;
+  if (c.promise) return c.promise;
+  if (!force && !_allJobsStale()) return Promise.resolve(c.records);
+  c.dirty = false;    // a save that happens while we load sets it again, so the next search reloads
+  c.promise = (async () => {
+    try {
+      const rows = await _fetchEveryJob();
+      const seen = new Set(), records = [];
+      rows.forEach(job => {
+        if (!job || job.id == null || seen.has(job.id)) return;    // paging overlaps a little when jobs are added meanwhile
+        seen.add(job.id);
+        const eng = job.engineer || job.assignedEngineer || null;
+        records.push({ id: job.id, job, eng, engId: eng?.id || '', status: jobStatus(job), date: _jobDateKey(job), text: buildSearchText(job, eng) });
+      });
+      c.records = records; c.at = Date.now(); c.error = null; c.failedAt = 0;
+      return records;
+    } catch (e) {
+      c.error = e; c.failedAt = Date.now();
+      throw e;
+    } finally {
+      c.promise = null;
+    }
+  })();
+  return c.promise;
+}
+
+// ── "OTHER DAYS": the day search box also looks through every other day ──────
+let _odTimer = null, _odLimit = 50, _odKey = '';
+
+// The day table's scroll area, only while the Day screen's table is showing (not All jobs, not Failed)
+function _odHost() {
+  if (view !== 'day' || _inAllTimeView) return null;
+  return document.querySelector('#day-body .day-table-area');
+}
+// Jobs already shown on this screen (table rows and the Unassigned panel); the other days list never repeats them
+function _odShownIds() {
+  const ids = new Set();
+  _dayRowMeta.forEach(m => { const id = m.tr && m.tr.dataset && m.tr.dataset.jobId; if (id) ids.add(id); });
+  document.querySelectorAll('#day-upool .day-upool-card').forEach(c => { if (c.dataset.jobId) ids.add(c.dataset.jobId); });
+  return ids;
+}
+// Start (or refresh) the load of every job. A load that has just failed waits for "Try again".
+function _odLoad(force) {
+  const c = _allJobsCache;
+  if (c.promise) return;
+  if (!force && !_allJobsStale()) return;
+  if (!force && c.failedAt && Date.now() - c.failedAt < 15000) return;
+  loadAllJobsCache(!!force).then(() => _odRender(), () => _odRender());
+}
+// Result count beside the box: this day's count, then "· N on other days"
+function _odCount(n) {
+  const el = document.getElementById('dfb-count');
+  if (el) el.textContent = (el.dataset.base || '') + (n > 0 ? ` · ${n} on other days` : '');
+}
+// Called after every change to the day filter. Words typed: wait for a pause before redrawing the list.
+function _odUpdate() {
+  const host = _odHost();
+  const tests = host ? parseSearchQuery(daySearch) : [];
+  if (!host || !tests.length) {
+    clearTimeout(_odTimer);
+    document.getElementById('day-otherdays')?.remove();
+    _odCount(0);
+    return;
+  }
+  _odLoad(false);
+  if (host.querySelector('#day-otherdays')) { clearTimeout(_odTimer); _odTimer = setTimeout(_odRender, 150); }
+  else _odRender();   // the screen was just drawn: draw the list with it
+}
+function _odClick(e) {
+  const go = e.target.closest('.at-bn-go');
+  if (go) { _odOpenDay(go.dataset.date); return; }
+  if (e.target.closest('.day-od-more')) { _odLimit += 50; _odRender(); return; }
+  if (e.target.closest('.day-od-retry')) { _allJobsCache.failedAt = 0; _odLoad(true); _odRender(); }
+}
+// Jump to the day a match is on; the words stay in the box so that day is filtered too
+async function _odOpenDay(dateKey) {
+  if (!dateKey) return;
+  dayFrom = ''; dayTo = '';
+  curDate = dateKey; curWeek = mondayOf(dateKey);
+  await loadDay();
+}
+
+function _odRender() {
+  clearTimeout(_odTimer);
+  const host = _odHost();
+  const tests = host ? parseSearchQuery(daySearch) : [];
+  let box = document.getElementById('day-otherdays');
+  if (!host || !tests.length) { if (box) box.remove(); _odCount(0); return; }
+  if (box && box.parentNode !== host) { box.remove(); box = null; }
+  if (!box) {
+    _injectAllTimeCSS();
+    box = document.createElement('div');
+    box.id = 'day-otherdays';
+    box.className = 'day-od';
+    box.addEventListener('click', _odClick);
+    // rows here are for reading and opening only: nothing dragged from the day table can be dropped on them
+    ['dragenter', 'dragover', 'drop'].forEach(t => box.addEventListener(t, e => e.stopPropagation(), true));
+    host.appendChild(box);
+  }
+  const key = daySearch + '\u0001' + dayEngFilter + '\u0001' + dayStatusFilter;
+  if (key !== _odKey) { _odKey = key; _odLimit = 50; }
+
+  const c = _allJobsCache;
+  if (!c.records) {
+    box.innerHTML = (c.promise || !c.error)
+      ? '<div class="day-od-hdr"><span class="day-od-title">Other days</span><span class="day-od-sub"><span class="spinner day-od-spin"></span>looking through every day…</span></div>'
+      : `<div class="day-od-hdr"><span class="day-od-title">Other days</span></div>
+         <div class="day-od-note day-od-err">Could not load the other days (${esc(c.error.message)}). <button class="dfb-btn day-od-retry" type="button">Try again</button></div>`;
+    _odCount(0);
+    if (!c.promise && !c.error) _odLoad(false);
+    return;
+  }
+
+  const shown = _odShownIds();
+  const hits = [];
+  c.records.forEach(r => {
+    if (shown.has(String(r.id))) return;
+    if (dayEngFilter === '__none__') { if (r.engId) return; }
+    else if (dayEngFilter && String(r.engId) !== String(dayEngFilter)) return;
+    if (dayStatusFilter && r.status !== dayStatusFilter) return;
+    if (!searchMatches(r.text, tests, r.id)) return;
+    hits.push(r);
+  });
+
+  box.innerHTML = '';
+  const hdr = document.createElement('div');
+  hdr.className = 'day-od-hdr';
+  hdr.innerHTML = `<span class="day-od-title">Other days</span><span class="day-od-sub">${hits.length ? `${hits.length} match${hits.length === 1 ? '' : 'es'} · newest first` : 'no matches on other days'}</span>`;
+  box.appendChild(hdr);
+
+  if (hits.length) {
+    const byDate = new Map();
+    hits.forEach(r => { const k = r.date || 'unscheduled'; if (!byDate.has(k)) byDate.set(k, []); byDate.get(k).push(r); });
+    const keys = [...byDate.keys()].sort((a, b) => b === 'unscheduled' ? -1 : a === 'unscheduled' ? 1 : b.localeCompare(a));
+    const wrap = document.createElement('div');
+    wrap.className = 'day-table-wrap day-od-wrap';
+    const table = document.createElement('table');
+    table.className = 'day-table';
+    table.style.minWidth = '1270px';
+    table.appendChild(_atTableHead());
+    const tbody = document.createElement('tbody');
+    let rows = 0;
+    for (const k of keys) {
+      if (rows >= _odLimit) break;                 // whole dates only, so a date's totals are always its full list
+      const recs = byDate.get(k);
+      tbody.appendChild(_dateBanner(k, recs.map(r => r.job), 11, true));
+      recs.forEach(r => tbody.appendChild(_allJobsRow(r.job, r.eng)));
+      rows += recs.length;
+    }
+    table.appendChild(tbody);
+    wrap.appendChild(table);
+    box.appendChild(wrap);
+    if (rows < hits.length) {
+      const more = document.createElement('button');
+      more.type = 'button';
+      more.className = 'dfb-btn day-od-more';
+      more.textContent = `Show more (${hits.length - rows} left)`;
+      box.appendChild(more);
+    }
+  }
+  _odCount(hits.length);
+}
+
+// After a price is edited in a row, the totals on the date bars add up again
+function _refreshBannerTotals() {
+  if (_inAllTimeView && _atMode === 'all') applyDayFilter();
+  // the date bars in the "Other days" list: add up the same jobs again
+  document.querySelectorAll('#day-otherdays .at-date-banner-row').forEach(tr => {
+    if (tr._jobs && tr._tot) tr._tot.sum.textContent = _fmtMoney(tr._jobs.reduce((t, j) => t + jobAmountNum(j), 0));
+  });
+}
+
 // ── GLOBAL SEARCH ─────────────────────────────────────────────────────────────
 
 let _gSearchTimer = null;
 
-function openGlobalSearch() {
+// The magnifier opens the same search box as the Day screen, which looks through every day.
+// From Month, Week or the Failed list it goes to the Day screen first. The old pop-up is only a fallback.
+async function openGlobalSearch() {
+  try {
+    if (view !== 'day' || _atMode === 'failed') await switchView('day');
+    const q = document.getElementById('dfb-q');
+    if (q) { q.focus(); q.select(); return; }
+  } catch (e) { /* use the pop-up below */ }
+  _openSearchPopup();
+}
+
+function _openSearchPopup() {
   const overlay = document.getElementById('global-search-overlay');
   if (!overlay) return;
   overlay.style.display = 'flex';
@@ -6386,85 +6670,44 @@ function _injectAllTimeCSS() {
   const s = document.createElement('style');
   s.textContent = `
     .at-wrap { flex:1; overflow-y:auto; min-width:0; height:100%; }
-    .at-date-banner-row > td {
+    /* The orange date bar: date on the left, totals on the right. These win over the general table cell rules. */
+    .day-table tbody tr.at-date-banner-row > td {
       position:sticky; top:0; z-index:10;
       background:#F59E0B; color:#1a1a1a;
-      font-weight:700; font-size:12px; letter-spacing:.2px;
-      padding:5px 14px;
+      font-weight:700; font-size:13px; letter-spacing:.2px;
+      height:auto; min-height:0; padding:8px 14px; vertical-align:middle;
+      overflow:visible; text-overflow:clip; white-space:nowrap;
+      border-bottom:1px solid rgba(0,0,0,.18);
     }
+    .day-table tbody tr.at-date-banner-row { cursor:default; }
+    .day-table tbody tr.at-date-banner-row:hover > td { background:#F59E0B !important; }
     .at-date-banner-cnt { font-size:10px; font-weight:500; opacity:.65; margin-left:6px; }
+    .at-bn { display:flex; align-items:center; justify-content:space-between; gap:24px; min-height:20px; }
+    .at-bn-date { position:sticky; left:14px; }
+    .at-bn-right { position:sticky; right:14px; display:flex; align-items:center; gap:22px; font-size:12px; font-weight:600; }
+    .at-bn-item b { font-weight:800; margin-left:5px; font-variant-numeric:tabular-nums; }
+    .at-bn-go {
+      height:20px; padding:0 9px; border-radius:5px; border:1px solid rgba(0,0,0,.28); background:rgba(0,0,0,.10);
+      color:#1a1a1a; font:inherit; font-size:11px; font-weight:700; cursor:pointer;
+    }
+    .at-bn-go:hover { background:rgba(0,0,0,.22); }
+    /* "Other days" under the day table */
+    .day-od { margin-top:20px; }
+    .day-od-hdr { display:flex; align-items:baseline; gap:10px; padding:0 2px 8px; }
+    .day-od-title { font-size:14px; font-weight:800; color:var(--text); }
+    .day-od-sub { font-size:11px; color:var(--text3); }
+    .day-od-spin { display:inline-block; width:11px; height:11px; margin-right:6px; vertical-align:-2px; }
+    .day-table-wrap.day-od-wrap { overflow-x:auto; }
+    .day-od-note { padding:10px 2px; font-size:12px; color:var(--text3); }
+    .day-od-err { color:#ef4444; }
+    .day-od-more { display:block; margin:12px auto 4px; background:var(--bg3); color:var(--text); }
+    .day-od-retry { margin-left:8px; }
   `;
   document.head.appendChild(s);
 }
 
-async function loadAllTimeView() {
-  _inAllTimeView = true;
-  _injectAllTimeCSS();
-  applyDayViewStyles();
-  const body = document.getElementById('day-body');
-  body.style.display = 'block';
-  body.innerHTML = '<div class="loading-row"><div class="spinner"></div>Loading all jobs…</div>';
-  const dayLabel = document.getElementById('day-label');
-  if (dayLabel) dayLabel.textContent = 'All Jobs';
-
-  const PAGE = 50, PAGES = 10;
-  let results;
-  try {
-    results = await Promise.allSettled(
-      Array.from({ length: PAGES }, (_, i) => trpcQuery('jobs.list', { pageSize: PAGE, offset: i * PAGE }))
-    );
-  } catch(e) {
-    body.innerHTML = `<div class="loading-row" style="color:#ef4444">⚠ ${esc(e.message)}</div>`; return;
-  }
-
-  const allJobs = results.flatMap(r => {
-    if (r.status !== 'fulfilled') return [];
-    const d = r.value;
-    return Array.isArray(d) ? d : (d?.jobs || d?.items || []);
-  });
-  if (!allJobs.length) { body.innerHTML = '<div class="loading-row">No jobs found</div>'; return; }
-
-  const PORTAL_COUNTED = new Set(['pending','in_progress','engineer_completed','completed','invoiced','paid','waiting_certificate','quotation','project','cannot_access','in_review']);
-  const portalCount = allJobs.filter(j => PORTAL_COUNTED.has(jobStatus(j))).length;
-  const hiddenCount = allJobs.length - portalCount;
-
-  // ── Replace filter bar (search + counts, same CSS classes as day mode) ────────
-  daySearch = ''; dayEngFilter = ''; dayStatusFilter = '';
-  const filterBar = document.getElementById('day-filter-bar');
-  if (filterBar) {
-    filterBar.innerHTML = `
-      <div class="dfb-search">
-        <input type="text" id="dfb-q" class="dfb-inp" placeholder="Search address, client, job no, description, phone…" title="Searches the jobs loaded on this screen (the newest 500). Words can be in any order, and phone numbers and postcodes work however you type them.">
-      </div>
-      <span style="font-size:11px;color:var(--text2);white-space:nowrap;flex-shrink:0">
-        <strong>${allJobs.length}</strong> total &nbsp;·&nbsp;
-        <strong style="color:#16a34a">${portalCount}</strong> portal
-        ${hiddenCount ? `<span style="color:#ef4444;margin-left:4px">+${hiddenCount} not counted ⚠</span>` : ''}
-      </span>
-      <span class="dfb-count" id="dfb-count"></span>`;
-    document.getElementById('dfb-q').addEventListener('input', e => { daySearch = e.target.value; applyDayFilter(); });
-  }
-
-  // ── Status tabs — identical to day view (uses same IDs, same applyDayFilter) ──
-  renderStatusTabs();
-
-  // ── Group jobs by date — newest first ────────────────────────────────────────
-  const byDate = new Map();
-  allJobs.forEach(job => {
-    const date = (job.date || job.scheduledDate || job.scheduled_date || job.visitPlan?.date || '').slice(0, 10);
-    const key = date || 'unscheduled';
-    if (!byDate.has(key)) byDate.set(key, []);
-    byDate.get(key).push(job);
-  });
-  const sortedDates = [...byDate.keys()]
-    .sort((a, b) => b === 'unscheduled' ? -1 : a === 'unscheduled' ? 1 : b.localeCompare(a));
-
-  // ── Build table — identical structure to day view ─────────────────────────────
-  _dayRowMeta = [];
-  const table = document.createElement('table');
-  table.className = 'day-table';
-  table.style.minWidth = '1270px';
-
+// Column headings of the lists that show jobs from many days (All jobs, and "Other days")
+function _atTableHead() {
   const thead = document.createElement('thead');
   thead.innerHTML = `<tr>
     <th style="width:130px">Engineer</th>
@@ -6479,48 +6722,135 @@ async function loadAllTimeView() {
     <th style="width:110px">Status</th>
     <th style="width:96px"></th>
   </tr>`;
-  table.appendChild(thead);
+  return thead;
+}
+
+// The orange date bar. Right side: how many jobs are listed under it and what they add up to
+// (the Amount column). On the All jobs screen the numbers follow the search and the status tabs.
+function _dateBanner(dateKey, jobs, colSpan, withOpenDay) {
+  const tr = document.createElement('tr');
+  tr.className = 'at-date-banner-row';
+  const td = document.createElement('td');
+  td.colSpan = colSpan;
+  const label = dateKey === 'unscheduled'
+    ? 'Unscheduled'
+    : new Date(dateKey + 'T00:00:00').toLocaleDateString('en-GB', { weekday:'long', day:'numeric', month:'long', year:'numeric' });
+  const sum = jobs.reduce((t, j) => t + jobAmountNum(j), 0);
+  td.innerHTML = `<div class="at-bn">
+    <span class="at-bn-date">${esc(label)}</span>
+    <span class="at-bn-right">
+      ${withOpenDay && dateKey !== 'unscheduled' ? `<button type="button" class="at-bn-go" data-date="${esc(dateKey)}" title="Open this day. Your search words stay in the box.">Open day ›</button>` : ''}
+      <span class="at-bn-item" title="Number of jobs listed under this date">Total jobs<b class="at-bn-n">${jobs.length}</b></span>
+      <span class="at-bn-item" title="The Amount column of the jobs listed under this date, added up">Total invoice price<b class="at-bn-sum">${_fmtMoney(sum)}</b></span>
+    </span>
+  </div>`;
+  tr.appendChild(td);
+  tr._tot = { n: td.querySelector('.at-bn-n'), sum: td.querySelector('.at-bn-sum') };
+  tr._jobs = jobs;   // so the money can be added up again after a price is edited
+  return tr;
+}
+
+// A job row for the lists that show many days: the normal day row with the engineer's name added in front
+function _allJobsRow(job, eng) {
+  const engId = eng?.id || '';
+  const tr = dayRow(job, eng, null);
+  tr.draggable = false;
+  const engTd = document.createElement('td');
+  const engName = eng?.name || 'Unassigned';
+  const color   = engColor(engId);
+  engTd.style.cssText = 'width:130px;vertical-align:middle;padding:4px 8px';
+  engTd.innerHTML = `<span style="display:inline-flex;align-items:center;gap:5px;max-width:120px;overflow:hidden">
+    <span class="eng-dot" style="background:${color};flex-shrink:0"></span>
+    <span style="font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(engName)}</span>
+  </span>`;
+  tr.insertBefore(engTd, tr.firstChild);
+  return tr;
+}
+
+async function loadAllTimeView() {
+  _inAllTimeView = true;
+  _atMode = 'all';
+  _injectAllTimeCSS();
+  applyDayViewStyles();
+  const body = document.getElementById('day-body');
+  body.style.display = 'block';
+  body.innerHTML = '<div class="loading-row"><div class="spinner"></div>Loading all jobs…</div>';
+  const dayLabel = document.getElementById('day-label');
+  if (dayLabel) dayLabel.textContent = 'All Jobs';
+
+  // Every job, loaded fresh (the same list the day search uses for "Other days")
+  let records;
+  try {
+    records = await loadAllJobsCache(true);
+  } catch(e) {
+    if (_atMode !== 'all') return;
+    body.innerHTML = `<div class="loading-row" style="color:#ef4444">⚠ ${esc(e.message)}<button class="dfb-btn dfb-btn-apply" id="at-retry" type="button">Try again</button></div>`;
+    document.getElementById('at-retry')?.addEventListener('click', loadAllTimeView);
+    return;
+  }
+  if (_atMode !== 'all') return;   // another screen was opened while the jobs were loading
+  if (!records.length) { body.innerHTML = '<div class="loading-row">No jobs found</div>'; return; }
+
+  const PORTAL_COUNTED = new Set(['pending','in_progress','engineer_completed','completed','invoiced','paid','waiting_certificate','quotation','project','cannot_access','in_review']);
+  const portalCount = records.filter(r => PORTAL_COUNTED.has(r.status)).length;
+  const hiddenCount = records.length - portalCount;
+
+  // ── Replace filter bar (search + counts, same CSS classes as day mode) ────────
+  daySearch = ''; dayEngFilter = ''; dayStatusFilter = '';
+  const filterBar = document.getElementById('day-filter-bar');
+  if (filterBar) {
+    filterBar.innerHTML = `
+      <div class="dfb-search">
+        <input type="text" id="dfb-q" class="dfb-inp" placeholder="Search address, client, job no, description, phone…" title="Searches every job on every day. Words can be in any order, and phone numbers and postcodes work however you type them.">
+      </div>
+      <span style="font-size:11px;color:var(--text2);white-space:nowrap;flex-shrink:0">
+        <strong>${records.length}</strong> total &nbsp;·&nbsp;
+        <strong style="color:#16a34a">${portalCount}</strong> portal
+        ${hiddenCount ? `<span style="color:#ef4444;margin-left:4px">+${hiddenCount} not counted ⚠</span>` : ''}
+      </span>
+      <span class="dfb-count" id="dfb-count"></span>`;
+    // a long list takes a moment to redraw, so wait for a short pause in the typing
+    let typingTimer = null;
+    document.getElementById('dfb-q').addEventListener('input', e => {
+      daySearch = e.target.value;
+      clearTimeout(typingTimer);
+      typingTimer = setTimeout(applyDayFilter, 120);
+    });
+  }
+
+  // ── Status tabs — identical to day view (uses same IDs, same applyDayFilter) ──
+  renderStatusTabs();
+
+  // ── Group jobs by date — newest first ────────────────────────────────────────
+  const byDate = new Map();
+  records.forEach(r => {
+    const key = r.date || 'unscheduled';
+    if (!byDate.has(key)) byDate.set(key, []);
+    byDate.get(key).push(r);
+  });
+  const sortedDates = [...byDate.keys()]
+    .sort((a, b) => b === 'unscheduled' ? -1 : a === 'unscheduled' ? 1 : b.localeCompare(a));
+
+  // ── Build table — identical structure to day view ─────────────────────────────
+  _dayRowMeta = [];
+  const table = document.createElement('table');
+  table.className = 'day-table';
+  table.style.minWidth = '1270px';
+  table.appendChild(_atTableHead());
 
   const tbody = document.createElement('tbody');
 
   sortedDates.forEach(dateKey => {
-    const jobs = byDate.get(dateKey);
+    const recs = byDate.get(dateKey);
 
-    // Sticky date banner row (acts as gtr for applyDayFilter group-hide logic)
-    const bannerTr = document.createElement('tr');
-    bannerTr.className = 'at-date-banner-row';
-    const bannerTd = document.createElement('td');
-    bannerTd.colSpan = 11;
-    if (dateKey === 'unscheduled') {
-      bannerTd.innerHTML = `Unscheduled <span class="at-date-banner-cnt">${jobs.length}</span>`;
-    } else {
-      const d = new Date(dateKey + 'T00:00:00');
-      const dateStr = d.toLocaleDateString('en-GB', { weekday:'long', day:'numeric', month:'long', year:'numeric' });
-      bannerTd.innerHTML = `${esc(dateStr)}&nbsp;<span class="at-date-banner-cnt">${jobs.length}</span>`;
-    }
-    bannerTr.appendChild(bannerTd);
+    // Sticky date bar (acts as gtr for applyDayFilter group-hide logic; its totals follow the filters)
+    const bannerTr = _dateBanner(dateKey, recs.map(r => r.job), 11, false);
     tbody.appendChild(bannerTr);
 
-    jobs.forEach(job => {
-      const eng   = job.engineer || job.assignedEngineer || null;
-      const engId = eng?.id || '';
-
-      const tr = dayRow(job, eng, null);
-      tr.draggable = false;
-
-      // Prepend engineer cell (col 1 — identical width to day view lane)
-      const engTd = document.createElement('td');
-      const engName = eng?.name || 'Unassigned';
-      const color   = engColor(engId);
-      engTd.style.cssText = 'width:130px;vertical-align:middle;padding:4px 8px';
-      engTd.innerHTML = `<span style="display:inline-flex;align-items:center;gap:5px;max-width:120px;overflow:hidden">
-        <span class="eng-dot" style="background:${color};flex-shrink:0"></span>
-        <span style="font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(engName)}</span>
-      </span>`;
-      tr.insertBefore(engTd, tr.firstChild);
-
+    recs.forEach(r => {
+      const tr = _allJobsRow(r.job, r.eng);
       tbody.appendChild(tr);
-      _dayRowMeta.push({ tr, gtr: bannerTr, engId, searchText: buildSearchText(job, eng), status: jobStatus(job) });
+      _dayRowMeta.push({ tr, gtr: bannerTr, engId: r.engId, searchText: r.text, status: r.status, job: r.job });
     });
   });
 
@@ -6539,6 +6869,7 @@ async function loadAllTimeView() {
 async function loadFailedJobsView() {
   showView('day');
   _inAllTimeView = true;
+  _atMode = 'failed';
   _injectAllTimeCSS();
   applyDayViewStyles();
   const body = document.getElementById('day-body');
