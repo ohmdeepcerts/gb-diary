@@ -10237,12 +10237,30 @@ async function _loadCerts(force) {
 async function _arAutoRelease(certs) {
   const arSet = _arLoad();
   if (!arSet.size) return;
-  const toRelease = certs.filter(function(c) {
+  const candidates = certs.filter(function(c) {
     return c.status === 'issued' && c.contact && arSet.has(c.contact.id);
   });
+  if (!candidates.length) return;
+  const stxt = document.getElementById('stxt-certs');
+  // Only certificates that are not released yet need the call. Sending "released" again for every certificate on every
+  // load filled the audit log (about 1,500 no-op entries a week) and overwrote each certificate's released-at date.
+  // The current state of all candidates is read in one go (50 ids at a time); if that read fails, nothing is sent this
+  // time and the next Certs load tries again.
+  let toRelease = candidates.filter(function(c) { return _certReleaseCache[c.id] !== 'released'; });
+  if (toRelease.length) {
+    try {
+      for (let i = 0; i < toRelease.length; i += 50) {
+        const r = await trpcQuery('certs.releaseStates', { ids: toRelease.slice(i, i + 50).map(function(c) { return c.id; }) });
+        ((r && r.states) || []).forEach(function(s) { if (s && s.cert_id && s.release_state) _certReleaseCache[s.cert_id] = s.release_state; });
+      }
+    } catch(e) {
+      if (stxt) stxt.textContent = '⚠ Auto-release could not check which certificates are already released - will try again next time';
+      return;
+    }
+    toRelease = toRelease.filter(function(c) { return _certReleaseCache[c.id] !== 'released'; });
+  }
   if (!toRelease.length) return;
   const names = [...new Set(toRelease.map(function(c) { return c.contact.name; }).filter(Boolean))];
-  const stxt = document.getElementById('stxt-certs');
   if (stxt) stxt.textContent = 'Auto-releasing ' + toRelease.length + ' cert' + (toRelease.length !== 1 ? 's' : '') + ' for ' + names.join(', ') + '…';
   const CONC = 5;
   for (let i = 0; i < toRelease.length; i += CONC) {
