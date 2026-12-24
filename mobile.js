@@ -1547,6 +1547,9 @@
     if (typeof _renderInvoicePage !== 'function' || window._renderInvoicePage._m) return;
     var orig = window._renderInvoicePage;
     window._renderInvoicePage = function () {
+      // last render's CSV / Statement buttons sit up in the page header: take them out BEFORE the page rebuilds, otherwise the page
+      // finds those old buttons by their id when it wires the new ones (and the new buttons are left dead)
+      safe(function () { var a = $('#d-acts'); if (a) a.remove(); });
       var r = orig.apply(this, arguments);
       if (isPhone()) { safe(function () { var a = $('#d-acts'); if (a) a.remove(); }); safe(paintMoney); } else { safe(deskToolbar); safe(paintMoney); }       // on a computer paintMoney also puts the table back when "Table view" is chosen
       return r;
