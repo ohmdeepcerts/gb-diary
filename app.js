@@ -4171,6 +4171,7 @@ function _qbOrderedPhotos(selectedPhotos) {
   const photoData = selectedPhotos.map(a => ({
     photoId: a.id,
     imageUrl: BASE + a.url,
+    fetchUrl: PROXY + a.url,      // the portal's own address does not allow this page to read a photo, the proxy does
     kind: { photo_before:'Before', photo_after:'After', signature:'Signature' }[a.kind] || a.kind || '',
     by: a.uploaded_by_name || '',
   }));
@@ -4419,7 +4420,7 @@ async function _qbMakePdf(meta, selectedPhotos) {
   await Promise.all([0, 1, 2, 3].map(async () => {      // four photos at a time
     while (next < photos.length) {
       const p = photos[next++];
-      try { p.dataUri = await _qbPhotoJpeg(p.imageUrl); }
+      try { p.dataUri = await _qbPhotoJpeg(p.fetchUrl); }
       catch (_) { failed.push(p.label || p.kind || 'a photo'); }
     }
   }));
