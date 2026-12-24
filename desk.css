@@ -25,6 +25,8 @@
   #view-invoices.d-mon .inv-chip.active { background: var(--text); border-color: var(--text); color: var(--bg); }
   #view-invoices.d-mon .inv-filter-bar { gap: 8px; padding: 0 0 8px; }
   #view-invoices.d-mon .inv-filter-bar input, #view-invoices.d-mon .inv-filter-bar select { min-height: 36px; padding: 0 12px; border-radius: 10px; font-size: 13px; background: var(--bg2); color: var(--text); }
+  #view-invoices.d-mon .inv-ms-btn { min-height: 36px; padding: 0 12px; border-radius: 10px; font-size: 13px; background: var(--bg2); color: var(--text); }
+  #view-invoices.d-mon .inv-ms-btn:focus-visible { outline: 2px solid rgba(96,165,250,.5); outline-offset: 0; border-color: #60a5fa; }
   #view-invoices.d-mon .inv-filter-bar input:focus, #view-invoices.d-mon .inv-filter-bar select:focus { outline: 2px solid rgba(96,165,250,.5); outline-offset: 0; border-color: #60a5fa; }
   #view-invoices.d-mon .inv-filter-bar > button { min-height: 36px; padding: 0 15px !important; border-radius: 10px !important; font-size: 13px !important; }
   /* ── Fewer lines: the tabs and the Chase chips share the first line, search + the other boxes the second; CSV, Statement and the

@@ -253,7 +253,9 @@
   #inv-top.m-more .inv-aging-row, #inv-top.m-more .inv-filter-bar { display: flex !important; }
   #inv-top.m-more .m-inv-main > * { display: block !important; }
   #inv-top.m-more .m-inv-main > #inv-search { flex: 1 1 100%; }
-  #inv-top select, #inv-top input[type="date"], #inv-top input[type="number"], #inv-top input[type="text"] { min-height: 44px; }
+  #inv-top select, #inv-top input[type="date"], #inv-top input[type="number"], #inv-top input[type="text"], #inv-top .inv-ms-btn { min-height: 44px; }
+  .inv-ms-pop label { min-height: 44px; font-size: 15px; }
+  .inv-ms-foot button { min-height: 44px; font-size: 14px; }
   #inv-top .inv-chip { min-height: 40px; }
   #view-invoices > .body { overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; }
   #view-invoices table { display: block; width: 100% !important; min-width: 0 !important; }

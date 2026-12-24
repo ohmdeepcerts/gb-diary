@@ -7242,6 +7242,7 @@ let _invItems       = [];
 let _invAllItems    = [];
 let _invTotal       = 0;
 let _invViewTotal   = 0;
+let _invCapHit      = false;   // true when a list stopped at the 500-invoice limit and the portal may hold more
 let _stmtContactId   = null;
 let _stmtContactName = '';
 let _stmtContactType = '';
@@ -7284,6 +7285,17 @@ function _injectInvoiceCSS() {
     .inv-filter-bar input,.inv-filter-bar select{padding:5px 8px;border-radius:6px;border:1px solid var(--border);background:var(--surface);color:var(--text);font-size:12px}
     .inv-filter-bar input{flex:1;min-width:140px}
     .inv-filter-bar select{min-width:110px}
+    .inv-ms{position:relative;display:inline-block;min-width:110px}
+    .inv-ms-btn{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 8px;border-radius:6px;border:1px solid var(--border);background:var(--surface);color:var(--text);font:inherit;font-size:12px;line-height:1.25;white-space:nowrap;text-align:left;cursor:pointer;box-sizing:border-box}
+    .inv-ms-btn::after{content:'';flex:none;width:5px;height:5px;margin:-3px 2px 0 0;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg);opacity:.65}
+    .inv-ms.on .inv-ms-btn{border-color:var(--accent,#60a5fa);font-weight:700}
+    .inv-ms-pop{position:fixed;z-index:3000;box-sizing:border-box;min-width:200px;max-width:calc(100vw - 16px);padding:6px;border-radius:12px;border:1px solid var(--border);background:var(--bg2,#fff);color:var(--text);box-shadow:0 14px 36px rgba(0,0,0,.28)}
+    .inv-ms-pop label{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:8px;font-size:13px;cursor:pointer;user-select:none}
+    .inv-ms-pop label:hover{background:var(--bg3,rgba(128,128,128,.12))}
+    .inv-ms-pop input{flex:none;width:17px;height:17px;margin:0;cursor:pointer}
+    .inv-ms-foot{display:flex;gap:6px;margin-top:4px;padding:8px 4px 2px;border-top:1px solid var(--border)}
+    .inv-ms-foot button{flex:1;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:transparent;color:var(--text);font:inherit;font-size:12px;font-weight:700;cursor:pointer}
+    .inv-ms-foot button.go{background:var(--text);border-color:var(--text);color:var(--bg)}
     .inv-table{width:100%;border-collapse:collapse;font-size:12px}
     .inv-table th{text-align:left;padding:6px 10px;font-size:10px;font-weight:700;color:var(--muted);border-bottom:2px solid var(--border);white-space:nowrap;position:sticky;top:0;background:var(--bg);z-index:1;text-transform:uppercase;letter-spacing:.4px}
     .inv-table th.sortable{cursor:pointer;user-select:none}
@@ -7491,6 +7503,80 @@ function _invSortItems(arr) {
   });
 }
 
+// ── Contact-type filter: one or several types ("landlord,builder") ──
+const _INV_CT = [['landlord','Landlord'], ['agency','Agency'], ['agent','Agent'], ['builder','Developer']];
+function _invContactTypes() { return String(_invContactType || '').split(',').map(s => s.trim()).filter(Boolean); }
+function _invCtLabel(sel) {
+  const name = k => (_INV_CT.find(x => x[0] === k) || [k, k])[1];
+  return !sel.length ? 'All contacts' : sel.length <= 2 ? sel.map(name).join(' + ') : `${sel.length} contact types`;
+}
+// The portal takes one contact type per request, so with several ticked the list is asked for once per type and merged by invoice id.
+async function _invEachType(run) {
+  const types = _invContactTypes(), out = [], seen = new Set();
+  for (const t of (types.length ? types : [''])) {
+    for (const it of await run(t ? { contactType: t } : {})) {
+      if (it && it.id != null) { if (seen.has(it.id)) continue; seen.add(it.id); }
+      out.push(it);
+    }
+  }
+  return out;
+}
+
+// The "All contacts" box: opens a small menu of tick boxes; the choice is applied when the menu is closed (Done, a click elsewhere or Esc).
+function _wireInvContactPicker(box) {
+  const btn = box.querySelector('.inv-ms-btn');
+  if (!btn) return;
+  let pop = null, sel = _invContactTypes();
+  const refresh = () => { btn.textContent = _invCtLabel(sel); box.classList.toggle('on', sel.length > 0); };
+  const place = () => {
+    if (!pop) return;
+    const r = btn.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+    const left = Math.max(8, Math.min(r.left, innerWidth - w - 8));
+    const top  = (r.bottom + 4 + h > innerHeight - 8 && r.top - 4 - h > 8) ? r.top - 4 - h : r.bottom + 4;
+    pop.style.left = left + 'px'; pop.style.top = top + 'px';
+    pop.style.minWidth = Math.max(200, r.width) + 'px';
+  };
+  function close(apply) {
+    if (!pop) return;
+    pop.remove(); pop = null;
+    btn.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('pointerdown', onOut, true);
+    document.removeEventListener('keydown', onKey, true);
+    document.removeEventListener('scroll', onMove, true);
+    window.removeEventListener('resize', onMove);
+    const v = _INV_CT.map(x => x[0]).filter(k => sel.includes(k)).join(',');
+    if (apply && v !== _invContactType) { _invContactType = v; _loadInvoices(true); }
+  }
+  const onOut  = e => { if (pop && !pop.contains(e.target) && !btn.contains(e.target)) close(true); };
+  const onKey  = e => { if (e.key === 'Escape') { e.preventDefault(); close(true); btn.focus(); } };
+  const onMove = e => { if (pop && !(e && e.target instanceof Node && pop.contains(e.target))) close(true); };
+  function open() {
+    sel = _invContactTypes();
+    pop = document.createElement('div');
+    pop.className = 'inv-ms-pop'; pop.setAttribute('role', 'group'); pop.setAttribute('aria-label', 'Contact types to show');
+    pop.innerHTML = _INV_CT.map(([k, n]) => `<label><input type="checkbox" value="${k}"${sel.includes(k) ? ' checked' : ''}> ${n}</label>`).join('') +
+      '<div class="inv-ms-foot"><button type="button" data-ms-clear>All contacts</button><button type="button" class="go" data-ms-done>Done</button></div>';
+    pop.addEventListener('change', e => {
+      const cb = e.target.closest && e.target.closest('input[type="checkbox"]'); if (!cb) return;
+      sel = _INV_CT.map(x => x[0]).filter(k => pop.querySelector(`input[value="${k}"]`).checked);
+      refresh();
+    });
+    pop.addEventListener('click', e => {
+      if (e.target.closest('[data-ms-clear]')) { sel = []; refresh(); close(true); }
+      else if (e.target.closest('[data-ms-done]')) { close(true); }
+    });
+    document.body.appendChild(pop);
+    btn.setAttribute('aria-expanded', 'true');
+    place();
+    document.addEventListener('pointerdown', onOut, true);
+    document.addEventListener('keydown', onKey, true);
+    document.addEventListener('scroll', onMove, true);
+    window.addEventListener('resize', onMove);
+    const first = pop.querySelector('input'); if (first) first.focus({ preventScroll: true });
+  }
+  btn.addEventListener('click', () => { pop ? close(true) : open(); });
+}
+
 async function _loadInvoices(resetPage = false) {
   if (resetPage) _invPage = 1;
   const bodyEl = document.getElementById('inv-body');
@@ -7499,22 +7585,26 @@ async function _loadInvoices(resetPage = false) {
   const filterParams = {
     view: _invView,
     ..._invQuery       ? { query:       _invQuery       } : {},
-    ..._invContactType ? { contactType: _invContactType } : {},
     ..._invDateFrom    ? { dueDateFrom: _invDateFrom    } : {},
     ..._invDateTo      ? { dueDateTo:   _invDateTo      } : {},
   };
 
-  // Fetch all items (up to 500) for client-side sort + accurate view totals
+  // Fetch all items (up to 500 per contact type) for client-side sort + accurate view totals
   const totalsP = trpcQuery('invoices.totals', {}).catch(() => null);
-  const allItems = [];
-  let page = 1;
-  while (true) {
-    const r = await trpcQuery('invoices.list', { ...filterParams, page, pageSize: 100 }).catch(() => null);
-    const batch = r?.invoices || r?.items || [];
-    allItems.push(...batch);
-    if (batch.length < 100 || allItems.length >= 500) break;
-    page++;
-  }
+  let capHit = false;
+  const allItems = await _invEachType(async typeParam => {
+    const got = [];
+    let page = 1;
+    while (true) {
+      const r = await trpcQuery('invoices.list', { ...filterParams, ...typeParam, page, pageSize: 100 }).catch(() => null);
+      const batch = r?.invoices || r?.items || [];
+      got.push(...batch);
+      if (batch.length < 100 || got.length >= 500) { if (batch.length === 100 && got.length >= 500) capHit = true; break; }
+      page++;
+    }
+    return got;
+  });
+  _invCapHit = capHit;
 
   _invTotals    = await totalsP;
   _invAllItems  = _invSortItems(allItems);
@@ -7627,9 +7717,9 @@ function _buildInvTopHTML() {
        </div>`
     : '';
 
-  const ctypes  = ['','landlord','agency','agent','builder'];
-  const ctLabel = { '':'All contacts', landlord:'Landlord', agency:'Agency', agent:'Agent', builder:'Developer' };
-  const ctSel   = ctypes.map(v=>`<option value="${v}"${_invContactType===v?' selected':''}>${ctLabel[v]}</option>`).join('');
+  // contact type: a small tick-box menu, so several types (e.g. Landlord + Developer) can be shown together
+  const ctPicked = _invContactTypes();
+  const ctBox    = `<div id="inv-ct" class="inv-ms${ctPicked.length?' on':''}"><button type="button" class="inv-ms-btn" aria-haspopup="true" aria-expanded="false" title="Show one or several contact types">${esc(_invCtLabel(ctPicked))}</button></div>`;
 
   const sorts = [
     { val:'dueAt|asc',       label:'Due ↑'         },
@@ -7700,7 +7790,7 @@ function _buildInvTopHTML() {
     ${ownerFilterHTML}
     <div class="inv-filter-bar">
       <input type="text" id="inv-search" placeholder="Search invoice, contact…" value="${esc(_invQuery)}">
-      <select id="inv-ct">${ctSel}</select>
+      ${ctBox}
       <select id="inv-sort">${sortSel}</select>
       <button id="inv-csv-btn" style="padding:5px 10px;border-radius:6px;border:1px solid var(--border);background:var(--surface);color:var(--text);font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap">⬇ CSV</button>
       <button id="inv-stmt-btn" style="padding:5px 10px;border-radius:6px;border:1px solid #E1251B;background:rgba(225,37,27,0.08);color:#E1251B;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap">📄 Statement</button>
@@ -8032,7 +8122,7 @@ function _wireInvControls() {
   }
 
   const ctEl = document.getElementById('inv-ct');
-  if (ctEl) ctEl.addEventListener('change', async () => { _invContactType = ctEl.value; await _loadInvoices(true); });
+  if (ctEl) _wireInvContactPicker(ctEl);
 
   const sortEl = document.getElementById('inv-sort');
   if (sortEl) sortEl.addEventListener('change', async () => {
@@ -8867,20 +8957,23 @@ async function _invDownloadStatement(stmtBtn) {
     const filterParams = {
       view: _invView,
       ..._invQuery       ? { query:       _invQuery       } : {},
-      ..._invContactType ? { contactType: _invContactType } : {},
       ..._invDateFrom    ? { dueDateFrom: _invDateFrom    } : {},
       ..._invDateTo      ? { dueDateTo:   _invDateTo      } : {},
     };
-    let allItems = [];
-    for (let page = 1; page <= 20; page++) {
-      const pageData = await trpcQuery('invoices.list', {
-        ...filterParams, page, pageSize: 100,
-        sortBy: _invSortBy, sortDir: _invSortDir,
-      }).catch(() => null);
-      const batch = pageData?.invoices || pageData?.items || [];
-      allItems = allItems.concat(batch);
-      if (!pageData?.hasMore || !batch.length) break;
-    }
+    let allItems = await _invEachType(async typeParam => {
+      let got = [];
+      for (let page = 1; page <= 20; page++) {
+        const pageData = await trpcQuery('invoices.list', {
+          ...filterParams, ...typeParam, page, pageSize: 100,
+          sortBy: _invSortBy, sortDir: _invSortDir,
+        }).catch(() => null);
+        const batch = pageData?.invoices || pageData?.items || [];
+        got = got.concat(batch);
+        if (!pageData?.hasMore || !batch.length) break;
+      }
+      return got;
+    });
+    if (_invContactTypes().length > 1) allItems = _invSortItems(allItems);   // several types come back one type after another: put them in the chosen order
     const amtMin = _invAmtMin ? parseFloat(_invAmtMin) : null;
     const amtMax = _invAmtMax ? parseFloat(_invAmtMax) : null;
     const dfrom  = _invDateFrom ? new Date(_invDateFrom) : null;
