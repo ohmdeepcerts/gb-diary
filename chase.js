@@ -10,7 +10,7 @@
 (() => {
 'use strict';
 if (window.__chaseDesk) return;
-window.__chaseDesk = { ver: '20261224b' };
+window.__chaseDesk = { ver: '20261224c' };
 
 /* ---------- small helpers ---------- */
 const $ = (s, r) => (r || document).querySelector(s);
@@ -311,7 +311,7 @@ function record(kind, c, items, x) {
     if (kind === 'wa') items.forEach(i => { _invWaLog[i.id] = { time: new Date(t).toISOString(), user: who() }; }), localStorage.setItem('_invWaLog', JSON.stringify(_invWaLog));
     if (kind === 'email') items.forEach(i => { _invEmailLog[i.id] = { time: new Date(t).toISOString(), user: who(), jobId: i.jobId, invNo: i.no }; }), localStorage.setItem('_invEmailLog', JSON.stringify(_invEmailLog));
   } catch {}
-  applyHistory(); paint(); if (S.open) renderSheet();
+  applyHistory(); updateBadge(); paint(); if (S.open) renderSheet();
   flushQueue();
 }
 // make the Invoices page's WhatsApp marks reflect chases other people made (they are only kept on one device otherwise)
@@ -348,6 +348,7 @@ async function loadAll(force) {
     S.loaded = true;
   } catch (e) { S.error = String((e && e.message) || e); }
   finally { S.loading = false; }
+  if (S.loaded) { updateBadge(); maybeAlert(); }
   paint(); if (S.open) renderSheet();
   flushQueue();
 }
@@ -421,7 +422,26 @@ const CSS = `
   .ch-ctl select,.ch-ctl input,.ch-row select,.ch-row input[type=date],.ch-row input[type=text],#ch-msg{font-size:16px}
   #ch-sheet .box{left:0;right:0;top:auto;bottom:0;transform:none;width:100%;max-height:94vh;border-radius:16px 16px 0 0}
   .ch-b{flex:1;text-align:center}
-}`;
+}
+.ch-today{background:var(--bg2);border:1px solid var(--border);border-radius:12px;padding:10px 12px;margin-bottom:10px}
+.ch-today .tl{font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.5px;color:var(--text2);margin:9px 0 5px}.ch-today .tl:first-child{margin-top:0}
+.ch-today .ch-chip{margin:0 6px 6px 0;font-size:12px;padding:5px 10px}.ch-today .ch-chip.bad{border-color:var(--red);color:var(--red)}
+.ch-badge{display:inline-block;min-width:16px;height:16px;line-height:16px;border-radius:8px;background:var(--red);color:#fff;font-size:10px;font-weight:800;text-align:center;margin-left:5px;padding:0 4px;vertical-align:1px}
+#ch-alert{position:fixed;right:16px;bottom:16px;z-index:7400;display:none;gap:10px;align-items:center;background:#1e293b;color:#fff;border-radius:12px;padding:10px 12px;font-size:13px;max-width:min(460px,92vw);box-shadow:0 8px 28px rgba(0,0,0,.4)}
+#ch-alert button{border:0;border-radius:8px;padding:6px 10px;font-weight:700;cursor:pointer}
+#ch-alert [data-al=open]{background:var(--red);color:#fff}#ch-alert [data-al=x]{background:rgba(255,255,255,.15);color:#fff}
+.ch-sumt{width:100%;border-collapse:collapse;font-size:13px;margin-bottom:12px}
+.ch-sumt th,.ch-sumt td{padding:7px 8px;border-bottom:1px solid var(--border);text-align:right}
+.ch-sumt th:first-child,.ch-sumt td:first-child{text-align:left}
+.ch-sumt th{font-size:11px;text-transform:uppercase;letter-spacing:.4px;color:var(--text2)}
+.ch-sumt tr.tot td{font-weight:800}
+@media (max-width:700px){
+  #ch-alert{left:8px;right:8px;bottom:calc(76px + env(safe-area-inset-bottom,0px));max-width:none}
+  #m-bar [data-t=chase]{position:relative}
+  #m-bar .ch-badge{position:absolute;top:3px;left:calc(50% + 6px);margin:0}
+  .ch-sumt{font-size:12px}.ch-sumt th,.ch-sumt td{padding:6px 3px}.ch-sumt th{font-size:9.5px}
+}
+`;
 
 function ensureDom() {
   if (!$('#ch-style')) { const s = document.createElement('style'); s.id = 'ch-style'; s.textContent = CSS; document.head.appendChild(s); }
@@ -493,6 +513,8 @@ function cardHtml(c) {
     '<button class="ch-b" data-act="open" data-ch="call"' + (wa ? '' : ' disabled') + '>Call</button><button class="ch-b" data-act="open" data-ch="more">Details</button></div></div>';
 }
 
+// on a phone the row of tabs scrolls sideways: keep the chosen tab in view
+function showTab() { const tb = $('.ch-tabs'), on = tb && $('.ch-tabs .on'); if (tb && on) tb.scrollLeft = Math.max(0, on.offsetLeft - 24); }
 function paint() {
   const body = $('#ch-body'); if (!body) return;
   const keepScroll = body.scrollTop;
@@ -506,8 +528,8 @@ function paint() {
   const hidden = S.clients.filter(c => !S.prefs.types[c.grp]);
   const hidBy = {}; hidden.forEach(c => { const h = hidBy[c.grp] || (hidBy[c.grp] = { n: 0, sum: 0 }); h.n++; h.sum += c.total; });
   const hidTotal = hidden.reduce((s, c) => s + c.total, 0);
-  const list = sortList(listFor(S.tab));
-  const tabs = [['todo', 'To chase'], ['wait', 'Waiting'], ['nocontact', 'No contact'], ['all', 'All']];
+  const list = S.tab === 'summary' ? [] : sortList(listFor(S.tab));
+  const tabs = [['todo', 'To chase'], ['wait', 'Waiting'], ['nocontact', 'No contact'], ['all', 'All'], ['summary', 'Summary']];
   let h = '<div class="ch-wrap"><div id="ch-qnote"></div>';
   if (S.histNote) h += '<div class="ch-warn">' + esc(S.histNote) + '</div>';
   if (S.partial) h += '<div class="ch-warn">Some invoices did not load, so this list may be incomplete. Press Refresh.</div>';
@@ -525,14 +547,16 @@ function paint() {
   if (hidden.length) h += '<div class="ch-hid"><span>Not shown: <b>' + hidden.length + ' client' + (hidden.length === 1 ? '' : 's') + '</b> owing <b>' + money0(hidTotal) + '</b> (' +
     Object.keys(hidBy).map(g => esc(grpName(g)) + ' ' + hidBy[g].n + ' - ' + money0(hidBy[g].sum)).join(', ') + ')</span>' +
     Object.keys(hidBy).map(g => '<button data-act="type" data-g="' + g + '">Show ' + esc(grpName(g).toLowerCase()) + '</button>').join('') + '<button data-act="showall">Show everyone</button></div>';
-  h += '<div class="ch-tabs">' + tabs.map(t => '<button data-act="tab" data-t="' + t[0] + '" class="' + (S.tab === t[0] ? 'on' : '') + '">' + t[1] + ' (' + (t[0] === 'all' ? base.length : cnt(t[0])) + ')</button>').join('') + '</div>';
-  if (list.length) h += '<div class="ch-row">' + (S.tab === 'todo' ? '<button class="ch-b red" data-act="mode">Start chase mode - ' + list.length + ' client' + (list.length === 1 ? '' : 's') + ' one after another</button>' : '') + '<button class="ch-b" data-act="csv" title="A spreadsheet of the clients shown below">Download this list (CSV)</button></div>';
+  h += '<div class="ch-tabs">' + tabs.map(t => '<button data-act="tab" data-t="' + t[0] + '" class="' + (S.tab === t[0] ? 'on' : '') + '">' + t[1] + (t[0] === 'summary' ? '' : ' (' + (t[0] === 'all' ? base.length : cnt(t[0])) + ')') + '</button>').join('') + '</div>';
+  if (S.tab === 'summary') { h += summaryHtml() + '</div>'; body.innerHTML = h; body.scrollTop = keepScroll; showTab(); paintQueueNote(); const st0 = $('#ch-status'); if (st0) st0.textContent = 'Summary'; return; }
+  if (S.tab === 'todo') h += todayCard(base);
+  if (list.length) h += '<div class="ch-row">' + (S.tab === 'todo' ? '<button class="ch-b red" data-act="mode">Start chase mode - ' + list.length + ' client' + (list.length === 1 ? '' : 's') + ' one after another</button>' : '') + (S.tab === 'todo' && list.some(c => c.email) ? '<button class="ch-b" data-act="mailmode" title="Goes through the clients one by one, opening your mail app each time">Email chase mode - ' + list.filter(c => c.email).length + ' with email</button>' : '') + '<button class="ch-b" data-act="csv" title="A spreadsheet of the clients shown below">Download this list (CSV)</button></div>';
   const dueN = base.filter(c => c.dueToday).length;
   if (S.tab === 'wait' && dueN) h += '<div class="ch-warn"><b>' + dueN + ' promise' + (dueN === 1 ? '' : 's') + ' fall' + (dueN === 1 ? 's' : '') + ' due today.</b> Check the bank first. If the money has not arrived by tonight, the client moves to Broken promises.</div>';
   if (S.tab === 'nocontact') h += '<div class="ch-note">These clients have no phone number (for WhatsApp) and no email on their invoices. Add a number or email in the Directory, then refresh.</div>';
   h += list.length ? list.map(cardHtml).join('') : '<div class="ch-empty">' + (S.tab === 'todo' ? 'Nothing to chase right now with these filters.' : 'Nothing here.') + '</div>';
   h += '<div class="ch-note">' + S.inv.length + ' overdue invoices from ' + S.clients.length + ' clients' + (S.histOK ? ' - chase history read from the portal ' + ago(S.histAt) : '') + '. Messages are never sent by this page: WhatsApp or your mail app opens with the words typed in and you press Send.</div></div>';
-  body.innerHTML = h; body.scrollTop = keepScroll; paintQueueNote();
+  body.innerHTML = h; body.scrollTop = keepScroll; showTab(); paintQueueNote();
   const st = $('#ch-status'); if (st) st.textContent = cnt('todo') + ' to chase - ' + money0(sum('todo'));
 }
 
@@ -555,6 +579,120 @@ function exportCsv() {
   toast('Downloaded ' + list.length + ' client' + (list.length === 1 ? '' : 's') + ' as a spreadsheet.');
 }
 
+/* ---------- morning card, weekly summary, alerts ---------- */
+const BKEY = 'gb_chase_badge', AKEY = 'gb_chase_alert';
+const longDay = () => new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+function todayCard(base) {
+  const big = l => l.slice().sort((a, b) => b.total - a.total);
+  const brokenL = big(base.filter(c => c.broken)), dueL = big(base.filter(c => c.dueToday));
+  const top = big(base.filter(c => c.q === 'todo' && !c.broken)).slice(0, 3);
+  if (!brokenL.length && !dueL.length && !top.length) return '';
+  const chip = (c, cls, txt) => '<button class="ch-chip' + (cls ? ' ' + cls : '') + '" data-act="open" data-ch="more" data-k="' + esc(c.key) + '">' + esc(c.name) + ' ' + money0(c.total) + (txt ? ' - ' + txt : '') + '</button>';
+  return '<div class="ch-today"><div class="tl">Today - ' + longDay() + '</div>' +
+    (brokenL.length ? '<div class="tl">Broken promises - chase these first</div>' + brokenL.map(c => chip(c, 'bad', 'was due ' + fmtDay(c.broken.date))).join('') : '') +
+    (dueL.length ? '<div class="tl">Promised for today - check the bank first</div>' + dueL.map(c => chip(c, '', '')).join('') : '') +
+    (top.length ? '<div class="tl">Biggest to chase</div>' + top.map(c => chip(c, '', c.late + ' days late')).join('') : '') +
+    '<div class="ch-row" style="margin:4px 0 0"><button class="ch-b sm" data-act="copylist">Copy today\u2019s list</button></div></div>';
+}
+function listText() {
+  const base = S.clients.filter(c => passes(c) && matchQ(c));
+  const todo = sortList(base.filter(c => c.q === 'todo')), broken = todo.filter(c => c.broken), rest = todo.filter(c => !c.broken);
+  const line = (c, i) => (i + 1) + '. ' + c.name + ' - ' + money(c.total) + ' (' + c.inv.length + ' invoice' + (c.inv.length === 1 ? '' : 's') + ', ' + c.late + ' days late)' + (c.phone ? ' - ' + c.phone : '');
+  const L = ['Chase list - ' + new Date().toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })];
+  if (broken.length) { L.push('', 'Broken promises:'); broken.forEach((c, i) => L.push(line(c, i))); }
+  L.push('', 'To chase now (' + rest.length + ', ' + money(rest.reduce((s, c) => s + c.total, 0)) + '):');
+  rest.slice(0, 40).forEach((c, i) => L.push(line(c, i)));
+  if (rest.length > 40) L.push('...and ' + (rest.length - 40) + ' more');
+  return L.join('\n');
+}
+const weekStart = t => { const d = new Date(t); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d.getTime(); };
+function summaryData() {
+  const now = Date.now(), w0 = weekStart(now), p0 = w0 - 7 * DAY, seen = {}, evs = [];
+  S.hist.forEach(h => { if (seen[h.x]) return; seen[h.x] = 1; const e = parseNote(h.x, h.t); if (e) evs.push(e); });
+  const KINDS = ['wa', 'email', 'call', 'noanswer', 'other', 'promise'];
+  const span = (from, to) => {
+    const by = {}, tot = { wa: 0, email: 0, calls: 0, promise: 0, other: 0 };
+    evs.forEach(e => {
+      if (e.t < from || e.t >= to || KINDS.indexOf(e.kind) < 0) return;
+      const k = e.kind === 'call' || e.kind === 'noanswer' ? 'calls' : e.kind, who = e.by || 'Someone';
+      const r = by[who] || (by[who] = { wa: 0, email: 0, calls: 0, promise: 0, other: 0 }); r[k]++; tot[k]++;
+    });
+    return { by, tot };
+  };
+  const since = now - 30 * DAY; let made = 0, cleared = 0;
+  evs.forEach(e => {
+    if (e.kind !== 'promise' || e.t < since) return; made++;
+    const nums = (e.text.match(/\bINV-[A-Z0-9]+(?:-[A-Z0-9]+)*/gi) || []).map(x => x.toUpperCase());
+    if (nums.length && nums.every(n => !S.byNo[n])) cleared++;                     // none of its invoices is overdue any more (paid or cancelled)
+  });
+  return { week: span(w0, now + 1), last: span(p0, w0), made, cleared };
+}
+const SUMCOLS = [['wa', 'WhatsApp'], ['email', 'Email'], ['calls', 'Calls'], ['promise', 'Promises'], ['other', 'Other']];
+function summaryHtml() {
+  const d = summaryData();
+  const table = (title, s) => {
+    const names = Object.keys(s.by).sort((a, b) => Object.values(s.by[b]).reduce((x, y) => x + y, 0) - Object.values(s.by[a]).reduce((x, y) => x + y, 0));
+    if (!names.length) return '<div class="ch-sec">' + title + '</div><div class="ch-note">Nothing recorded.</div>';
+    return '<div class="ch-sec">' + title + '</div><table class="ch-sumt"><tr><th>Who</th>' + SUMCOLS.map(c => '<th>' + c[1] + '</th>').join('') + '</tr>' +
+      names.map(n => '<tr><td>' + esc(n) + '</td>' + SUMCOLS.map(c => '<td>' + s.by[n][c[0]] + '</td>').join('') + '</tr>').join('') +
+      '<tr class="tot"><td>Total</td>' + SUMCOLS.map(c => '<td>' + s.tot[c[0]] + '</td>').join('') + '</tr></table>';
+  };
+  return table('This week (since Monday)', d.week) + table('Last week', d.last) +
+    '<div class="ch-sec">Promises to pay</div><div class="ch-info" style="font-size:13px;color:var(--text)">' + d.made + ' made in the last 30 days. ' + d.cleared + ' of them have every invoice cleared now (paid or cancelled); ' + (d.made - d.cleared) + ' still have something owing.</div>' +
+    '<div class="ch-row" style="margin-top:10px"><button class="ch-b" data-act="copysummary">Copy this summary</button></div>' +
+    '<div class="ch-note">Counted from the chase notes in the portal, so it includes everyone who uses this page or the WhatsApp button on the Invoices page.' + (S.histOK ? '' : ' The shared history could not be read just now, so this may be incomplete.') + ' History is kept for 90 days at most.</div>';
+}
+function summaryText() {
+  const d = summaryData(), L = ['Chase summary - ' + longDay()];
+  const lab = (k, n) => k === 'wa' ? 'WhatsApp' : k === 'email' ? 'email' + (n === 1 ? '' : 's') : k === 'calls' ? 'call' + (n === 1 ? '' : 's') : k === 'promise' ? (n === 1 ? 'promise to pay' : 'promises to pay') : 'other';
+  const counts = r => SUMCOLS.filter(c => r[c[0]] > 0).map(c => r[c[0]] + ' ' + lab(c[0], r[c[0]])).join(', ') || 'nothing';
+  const part = (title, s) => { L.push('', title); const names = Object.keys(s.by); if (!names.length) { L.push('Nothing recorded.'); return; } names.forEach(n => L.push(n + ': ' + counts(s.by[n]))); L.push('Total: ' + counts(s.tot)); };
+  part('This week (since Monday)', d.week); part('Last week', d.last);
+  L.push('', 'Promises to pay in the last 30 days: ' + d.made + ' made, ' + d.cleared + ' fully cleared, ' + (d.made - d.cleared) + ' still owing.');
+  return L.join('\n');
+}
+// the red number on the Chase buttons: broken promises plus promises falling due today (only for the client types shown)
+function updateBadge() {
+  const base = S.clients.filter(passes);
+  jset(BKEY, { t: Date.now(), broken: base.filter(c => c.broken).length, due: base.filter(c => c.dueToday).length, todo: base.filter(c => c.q === 'todo').length });
+  paintBadge();
+}
+function paintBadge() {
+  const b = jget(BKEY, null), n = b ? (b.broken || 0) + (b.due || 0) : 0;
+  $$('.vbtn[data-view="chase"], #inv-chase-btn, #m-bar [data-t="chase"]').forEach(el => {
+    let sp = el.querySelector('.ch-badge');
+    if (!n) { if (sp) sp.remove(); return; }
+    if (!sp) { sp = document.createElement('span'); sp.className = 'ch-badge'; el.appendChild(sp); }
+    sp.textContent = n; sp.title = b.broken + ' broken promise(s), ' + b.due + ' promise(s) due today';
+  });
+}
+// once a day on each device, after the list has loaded: say so if promises have broken or fall due today
+function maybeAlert() {
+  const b = jget(BKEY, null); if (!b || (!b.broken && !b.due)) return;
+  if (typeof user === 'undefined' || !user || $('#view-chase.active')) return;
+  const day = iso(Date.now()); if ((jget(AKEY, {}) || {}).day === day) return;
+  jset(AKEY, { day });
+  let el = $('#ch-alert');
+  if (!el) {
+    el = document.createElement('div'); el.id = 'ch-alert'; document.body.appendChild(el);
+    el.addEventListener('click', e => { const a = e.target.closest('[data-al]'); if (!a) return; el.style.display = 'none'; if (a.dataset.al === 'open') switchView('chase'); });
+  }
+  const parts = []; if (b.broken) parts.push(b.broken + ' broken promise' + (b.broken === 1 ? '' : 's')); if (b.due) parts.push(b.due + ' promise' + (b.due === 1 ? '' : 's') + ' due today');
+  el.innerHTML = '<span><b>Chase desk:</b> ' + parts.join(', ') + '.</span><button data-al="open">Open Chase</button><button data-al="x" aria-label="Dismiss">\u00d7</button>';
+  el.style.display = 'flex';
+}
+// a quiet refresh in the background (at most every 30 minutes) so the red numbers and the daily alert are right without opening the page
+function bgTick() {
+  try {
+    if (document.hidden || S.loading) return;
+    if (typeof user === 'undefined' || !user) return;
+    const b = jget(BKEY, null);
+    if (S.loaded) { if (Date.now() - S.histAt < 30 * 60000) return; }
+    else if (b && Date.now() - b.t < 30 * 60000) { paintBadge(); return; }
+    loadAll(false);
+  } catch {}
+}
+
 /* ---------- page events ---------- */
 function onBodyClick(e) {
   const b = e.target.closest('[data-act]'); if (!b) return;
@@ -565,8 +703,10 @@ function onBodyClick(e) {
   else if (act === 'showall') { GROUPS.forEach(g => { S.prefs.types[g[0]] = 1; }); savePrefs(); paint(); }
   else if (act === 'reload') loadAll(true);
   else if (act === 'csv') exportCsv();
-  else if (act === 'mode') { const ks = sortList(listFor('todo')).map(c => c.key); if (ks.length) { S.mode = { keys: ks, i: 0 }; openSheet(ks[0], 'wa'); } }
-  else if (act === 'open') { if (b.disabled) return; const card = b.closest('.ch-card'); if (card) { S.mode = null; openSheet(card.dataset.k, b.dataset.ch); } }
+  else if (act === 'mode' || act === 'mailmode') { const em = act === 'mailmode'; const ks = sortList(listFor('todo')).filter(c => !em || c.email).map(c => c.key); if (ks.length) { S.mode = { keys: ks, i: 0, em }; openSheet(ks[0], modeCh(ks[0])); } }
+  else if (act === 'copylist') { copyText(listText()).then(() => toast('Today\u2019s list copied.')).catch(() => toast('Could not copy - try again.')); }
+  else if (act === 'copysummary') { copyText(summaryText()).then(() => toast('Summary copied.')).catch(() => toast('Could not copy - try again.')); }
+  else if (act === 'open') { if (b.disabled) return; const key = (b.closest('.ch-card') || b).dataset.k; if (key) { S.mode = null; openSheet(key, b.dataset.ch); } }
 }
 let qT = null;
 function onBodyInput(e) { if (e.target.id === 'ch-q') { S.q = e.target.value; clearTimeout(qT); qT = setTimeout(() => { paint(); const q = $('#ch-q'); if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }, 250); } }
@@ -600,12 +740,14 @@ async function openSheet(key, ch) {
   }
 }
 function closeSheet() { S.open = null; S.mode = null; const s = $('#ch-sheet'); if (s) s.classList.remove('on'); paint(); }
+// chase mode picks the best way to reach each client: WhatsApp if there is a phone, else email (email-only mode always uses email)
+const modeCh = key => { const c = S.byKey[key]; if (!c) return 'wa'; if (S.mode && S.mode.em) return 'mail'; return ukPhone(c.phone) ? 'wa' : (c.email ? 'mail' : 'wa'); };
 function nextInMode() {
   if (!S.mode) return closeSheet();
   const keep = S.mode.keys.slice(S.mode.i + 1).filter(k => S.byKey[k] && S.byKey[k].q === 'todo');
   if (!keep.length) { S.mode = null; closeSheet(); toast('That is everyone on the list.'); return; }
   const rest = S.mode.keys.length; S.mode.keys = S.mode.keys.slice(0, S.mode.i + 1).concat(keep); S.mode.i++; S.mode.total = rest;
-  openSheet(S.mode.keys[S.mode.i], 'wa');
+  openSheet(S.mode.keys[S.mode.i], modeCh(S.mode.keys[S.mode.i]));
 }
 
 function histRows(c) {
@@ -623,7 +765,7 @@ function renderSheet() {
   const o = S.open, c = clientOf(), box = $('#ch-sheet .box'); if (!o || !c || !box) return;
   const items = selItems(), total = items.reduce((s, i) => s + i.bal, 0), wa = ukPhone(c.phone);
   const recent = c.last && Date.now() - c.last.t < 24 * 3600000 ? '<div class="ch-warn">Already chased ' + ago(c.last.t) + (c.last.by ? ' by <b>' + esc(c.last.by) + '</b>' : '') + '. Check before you send another.</div>' : '';
-  const modeBar = S.mode ? '<div class="ch-mode">Chase mode - client ' + (S.mode.i + 1) + ' of ' + S.mode.keys.length + '<span class="sp"></span><button class="ch-b sm" data-sa="skip">Skip</button><button class="ch-b sm" data-sa="stopmode">Stop</button></div>' : '';
+  const modeBar = S.mode ? '<div class="ch-mode">Chase mode' + (S.mode.em ? ' (email)' : '') + ' - client ' + (S.mode.i + 1) + ' of ' + S.mode.keys.length + '<span class="sp"></span><button class="ch-b sm" data-sa="skip">Skip</button><button class="ch-b sm" data-sa="stopmode">Stop</button></div>' : '';
   const callBox = (o.ch === 'call' && wa) ? '<div class="ch-callbox"><a class="ch-b wa" href="tel:+' + wa + '" data-sa="tel">Call ' + esc(c.phone) + '</a><button class="ch-b" data-sa="call">Spoke to them</button><button class="ch-b" data-sa="noanswer">No answer</button></div>' : '';
   let panel = '';
   if (o.panel === 'promise' || o.panel === 'hold') {
@@ -643,7 +785,7 @@ function renderSheet() {
     '<textarea id="ch-msg" spellcheck="true">' + esc(o.text) + '</textarea>' +
     '<div class="ch-info" id="ch-len"></div>' +
     '<div class="ch-row" style="margin-top:8px"><button class="ch-b wa" data-sa="wa"' + (wa && items.length ? '' : ' disabled') + '>Open WhatsApp' + (S.mode ? ' and go to the next client' : '') + '</button>' +
-    '<button class="ch-b" data-sa="mail"' + (c.email && items.length ? '' : ' disabled') + '>Email</button><button class="ch-b" data-sa="copy"' + (items.length ? '' : ' disabled') + '>Copy message</button>' +
+    '<button class="ch-b' + (S.mode && (S.mode.em || !wa) ? ' red' : '') + '" data-sa="mail"' + (c.email && items.length ? '' : ' disabled') + '>Email' + (S.mode ? ' and go to the next client' : '') + '</button><button class="ch-b" data-sa="copy"' + (items.length ? '' : ' disabled') + '>Copy message</button>' +
     (wa ? '<a class="ch-b" href="tel:+' + wa + '" data-sa="tel">Call</a>' : '') + (c.id ? '<button class="ch-b" data-sa="stmt" title="Open this client\u2019s statement">Statement</button>' : '') + '</div>' +
     '<div class="ch-info">Opening WhatsApp or the mail app saves a chase note in the portal on ' + (items.length > 1 ? 'these invoices' : 'this invoice') + '. ' + (isPhone() ? '' : 'On a computer the message goes without emoji, because WhatsApp for Windows shows them as diamonds.') + '</div>' +
     '<div class="ch-sec">After a call, or other news</div><div class="ch-row">' +
@@ -748,6 +890,8 @@ function install() {
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && S.open) closeSheet(); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden && $('#view-chase.active') && Date.now() - S.histAt > 60000) loadAll(false); });
   setInterval(() => { if (!document.hidden && $('#view-chase.active') && !S.open && Date.now() - S.histAt > 180000) loadAll(false); }, 60000);
+  setTimeout(paintBadge, 1500); setInterval(paintBadge, 20000);
+  setTimeout(bgTick, 8000); setInterval(bgTick, 120000);
   flushQueue();
 }
 window.__chaseDesk.parseNote = parseNote; window.__chaseDesk.buildMsg = buildMsg; window.__chaseDesk.state = S; window.__chaseDesk.open = openChase;
