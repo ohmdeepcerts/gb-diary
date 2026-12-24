@@ -3936,11 +3936,22 @@ function _qbBuildEditorPanel() {
       const selPhotos = allPhotos.filter(a => _qbPhotosSelected.has(a.id));
       const _q = _qbQuotation;
       const _qNo = _q?.quote_no || 'QUO-DRAFT';
-      await _qbDownloadPdf({
+      const meta = {
         quoteNo: _qNo,
         hdr: await _qbHeaderInput(job, _q, _qNo),
         lines, vatRate: vatR, message: msg,
-      }, selPhotos);
+      };
+      try {
+        setStatus('Building the PDF…');
+        const res = await _qbMakePdf(meta, selPhotos);
+        _qbSaveFile(res.blob, `Quotation-${_qNo}.pdf`);
+        setStatus(`📁 Quotation-${_qNo}.pdf saved to Downloads (${res.pages} page${res.pages === 1 ? '' : 's'})` +
+          (res.failed.length ? ` — but ${res.failed.length === 1 ? 'a photo' : res.failed.length + ' photos'} could not be loaded (${res.failed.join(', ')}) and show as grey boxes` : ''), !res.failed.length);
+      } catch (pe) {
+        // the PDF could not be built: fall back to the printable page so the quotation can still be saved
+        setStatus('Could not build the PDF file (' + pe.message + ') — opening the print page instead', false);
+        await _qbDownloadHtml(meta, selPhotos);
+      }
     } catch(e) { setStatus('PDF error: ' + e.message, false); }
     pdfBtn.disabled = false; pdfBtn.textContent = '📄 Download PDF';
   });
@@ -3961,13 +3972,24 @@ function _qbBuildEditorPanel() {
       const _contactName = _q?.contact?.name || cust || '';
       const qNo = _q?.quote_no || 'QUO-DRAFT';
 
-      // Step 1: auto-download the quotation HTML to Downloads (no print dialog)
-      setStatus('Saving quotation to Downloads…');
-      await _qbDownloadPdf({
+      // Step 1: build the quotation PDF and save it to Downloads (no print dialog)
+      setStatus('Building the PDF…');
+      const meta = {
         quoteNo: qNo,
         hdr: await _qbHeaderInput(job, _q, qNo),
         lines, vatRate: vatR, message: msg,
-      }, selPhotos, { download: true });
+      };
+      let fileName = `Quotation-${qNo}.pdf`, photoNote = '';
+      try {
+        const res = await _qbMakePdf(meta, selPhotos);
+        _qbSaveFile(res.blob, fileName);
+        if (res.failed.length) photoNote = ` (${res.failed.length === 1 ? 'a photo' : res.failed.length + ' photos'} could not be loaded: ${res.failed.join(', ')})`;
+      } catch (pe) {
+        // the PDF could not be built: save the printable page instead so there is still a file to attach
+        fileName = `Quotation-${qNo}.html`;
+        photoNote = ` (the PDF could not be built: ${pe.message})`;
+        await _qbDownloadHtml(meta, selPhotos, { download: true });
+      }
 
       // Step 2: open WhatsApp with pre-filled message
       const waPhone = (phone||'').replace(/\D/g,'').replace(/^0/,'44');
@@ -3978,9 +4000,9 @@ function _qbBuildEditorPanel() {
           `Hi${firstName ? ' '+firstName : ''}, please find your quotation ${qNo} from GB Electrical in the message below. Let us know if you have any questions. Thank you.`
         );
         window.open(`https://wa.me/${waPhone}?text=${text}`, '_blank');
-        setStatus(`📁 Quotation-${qNo}.html saved to Downloads — in WhatsApp click 📎 → Document to attach it`);
+        setStatus(`📁 ${fileName} saved to Downloads${photoNote} — in WhatsApp click 📎 → Document to attach it`, !photoNote);
       } else {
-        setStatus(`📁 Quotation-${qNo}.html saved to Downloads — open WhatsApp, find the contact and click 📎 to attach`, false);
+        setStatus(`📁 ${fileName} saved to Downloads${photoNote} — open WhatsApp, find the contact and click 📎 to attach`, false);
       }
     } catch(e) { setStatus('WhatsApp error: ' + e.message, false); }
     waQbBtn.disabled = false; waQbBtn.textContent = '💬 Send via WhatsApp';
@@ -4144,23 +4166,44 @@ async function _qbHeaderInput(job, q, quoteNo) {
   };
 }
 
-async function _qbDownloadPdf(meta, selectedPhotos, opts = {}) {
-  // The header is drawn by quote-header.js so it matches the portal's own quotation PDF exactly
-  if (typeof qbHeaderHtml !== 'function' || !meta.hdr) throw new Error('quotation header did not load — reload the page and try again');
-  setStatus('Opening PDF…');
+// The photos in the order the appendix shows them: the tagged ones first (by Pic number), then any other selected ones
+function _qbOrderedPhotos(selectedPhotos) {
   const photoData = selectedPhotos.map(a => ({
     photoId: a.id,
     imageUrl: BASE + a.url,
     kind: { photo_before:'Before', photo_after:'After', signature:'Signature' }[a.kind] || a.kind || '',
     by: a.uploaded_by_name || '',
   }));
+  const taggedOrder = [..._qbPhotoRefs.entries()]
+    .sort((a, b) => parseInt(a[1].replace('Pic ', '')) - parseInt(b[1].replace('Pic ', '')));
+  const taggedIds  = new Set(taggedOrder.map(([id]) => id));
+  const photoMap = new Map(photoData.map(p => [p.photoId, p]));
+  return [
+    ...taggedOrder.map(([id, label]) => ({ ...(photoMap.get(id) || {}), label })).filter(p => p.imageUrl),
+    ...photoData.filter(p => !taggedIds.has(p.photoId)),
+  ];
+}
+
+// The whole quotation page as HTML. pdf = false is the printable page (Print / Save as PDF, or the saved .html);
+// pdf = true is the same page laid out to be turned into a real PDF file by quote-pdf.js: no print bar, the portal's
+// font all the way through, text tidied to the letters that font holds, and each photo already loaded (p.dataUri).
+// Blocks marked data-b are what quote-pdf.js keeps whole when it fills pages; the printable page ignores the marks.
+function _qbQuoteHtml(meta, orderedPhotos, pdf) {
+  const E = pdf ? (s => esc(QBPDF.clean(s))) : esc;
+  const T = pdf ? QBPDF.clean : (s => s);
+  const hdrIn = !pdf ? meta.hdr : {
+    ...meta.hdr, quoteNo: T(meta.hdr.quoteNo), jobNo: T(meta.hdr.jobNo),
+    contact:  Object.fromEntries(Object.entries(meta.hdr.contact  || {}).map(([k, v]) => [k, T(v)])),
+    property: Object.fromEntries(Object.entries(meta.hdr.property || {}).map(([k, v]) => [k, T(v)])),
+  };
+  const bodyFont = pdf ? "'GBQ Sans','Liberation Sans',Arial,sans-serif" : "-apple-system,'Helvetica Neue',Arial,sans-serif";
 
   const subtotal = meta.lines.reduce((s, l) => s + (l.qty || 1) * (l.unit_price || 0), 0);
   const vat      = subtotal * meta.vatRate / 100;
   const total    = subtotal + vat;
 
   // Style [Pic N] references as clickable links to the photo in the appendix
-  const stylePicRefs = text => esc(text).replace(/\[Pic (\d+)\]/g,
+  const stylePicRefs = text => E(text).replace(/\[Pic (\d+)\]/g,
     (m, n) => `<a href="#pic-${n}" style="color:#E1251B;font-weight:700;font-size:10px;text-decoration:underline dotted;cursor:pointer">${m}</a>`);
 
   const linesHtml = meta.lines.map(l => {
@@ -4171,8 +4214,8 @@ async function _qbDownloadPdf(meta, selectedPhotos, opts = {}) {
     const notesHtml = noteLines.length
       ? `<div style="margin-top:5px">${noteLines.map(ln => `<div style="color:#444">${stylePicRefs(ln)}</div>`).join('')}</div>`
       : '';
-    return `<tr>
-      <td style="padding:8px 10px;border-bottom:1px solid #e5e7eb;vertical-align:top">${mainDesc}${notesHtml}</td>
+    return `<tr data-b="row">
+      <td style="padding:8px 10px;border-bottom:1px solid #e5e7eb;vertical-align:top;overflow-wrap:anywhere">${mainDesc}${notesHtml}</td>
       <td style="padding:8px 10px;border-bottom:1px solid #e5e7eb;text-align:right;white-space:nowrap;vertical-align:top">${l.qty || 1}</td>
       <td style="padding:8px 10px;border-bottom:1px solid #e5e7eb;text-align:right;white-space:nowrap;vertical-align:top">£${(l.unit_price || 0).toFixed(2)}</td>
       <td style="padding:8px 10px;border-bottom:1px solid #e5e7eb;text-align:right;white-space:nowrap;vertical-align:top">${meta.vatRate}%</td>
@@ -4180,52 +4223,50 @@ async function _qbDownloadPdf(meta, selectedPhotos, opts = {}) {
     </tr>`;
   }).join('');
 
-  // Build photo appendix: tagged photos first (in label order), then untagged selected
-  const taggedOrder = [..._qbPhotoRefs.entries()]
-    .sort((a, b) => parseInt(a[1].replace('Pic ', '')) - parseInt(b[1].replace('Pic ', '')));
-  const taggedIds  = new Set(taggedOrder.map(([id]) => id));
-
-  // Map photoId → photoData entry for quick lookup
-  const photoMap = new Map(photoData.map(p => [p.photoId, p]));
-
-  const orderedPhotos = [
-    ...taggedOrder.map(([id, label]) => ({ ...(photoMap.get(id) || {}), label })).filter(p => p.imageUrl),
-    ...photoData.filter(p => !taggedIds.has(p.photoId)),
-  ];
-
-  const photosSection = orderedPhotos.length ? `
-    <div style="page-break-before:always;padding:32px 0 40px;font-family:-apple-system,'Helvetica Neue',Arial,sans-serif">
-      <div style="font-size:13px;font-weight:800;text-transform:uppercase;color:#1a1a1a;margin-bottom:8px;letter-spacing:0.5px">Photo Appendix</div>
-      <div style="height:1px;background:#E1251B;margin-bottom:20px"></div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px">
-        ${orderedPhotos.map(p => {
-          const anchorId = p.label ? `pic-${p.label.replace('Pic ', '')}` : '';
-          return `<div${anchorId ? ` id="${anchorId}"` : ''} style="scroll-margin-top:20px">
-            <img src="${p.imageUrl}" style="width:100%;border:1px solid #e5e7eb;display:block">
+  // Photo appendix: two photos to a row, tagged photos first (in label order), then untagged selected ones
+  const photoCell = p => {
+    const anchorId = p.label ? `pic-${p.label.replace('Pic ', '')}` : '';
+    const src = pdf ? p.dataUri : p.imageUrl;
+    const pic = (pdf && !src)
+      ? `<div style="width:100%;height:150px;border:1px solid #e5e7eb;background:#f3f4f6;display:flex;align-items:center;justify-content:center;font-size:11px;color:#666">Photo could not be loaded</div>`
+      : `<img src="${src}" style="width:100%;border:1px solid #e5e7eb;display:block">`;
+    return `<div${anchorId ? ` id="${anchorId}"` : ''} style="flex:0 0 calc(50% - 10px);min-width:0;scroll-margin-top:20px">
+            ${pic}
             <div style="font-size:11px;color:#1a1a1a;margin-top:5px;font-weight:${p.label ? '700' : '400'}">
-              ${p.label ? `<span style="color:#E1251B;font-size:13px">[${esc(p.label)}]</span> — ` : ''}${esc(p.kind || '')}${p.by ? ` · ${esc(p.by)}` : ''}
+              ${p.label ? `<span style="color:#E1251B;font-size:13px">[${E(p.label)}]</span> — ` : ''}${E(p.kind || '')}${p.by ? ` · ${E(p.by)}` : ''}
             </div>
           </div>`;
-        }).join('')}
+  };
+  const photoRows = [];
+  for (let i = 0; i < orderedPhotos.length; i += 2) {
+    photoRows.push(`<div data-b style="display:flex;gap:20px;margin-bottom:20px">${orderedPhotos.slice(i, i + 2).map(photoCell).join('')}</div>`);
+  }
+  const photosSection = orderedPhotos.length ? `
+    <div style="page-break-before:always;padding:32px 0 20px${pdf ? '' : ";font-family:-apple-system,'Helvetica Neue',Arial,sans-serif"}">
+      <div data-b="np keep">
+        <div style="font-size:13px;font-weight:800;text-transform:uppercase;color:#1a1a1a;margin-bottom:8px;letter-spacing:0.5px">Photo Appendix</div>
+        <div style="height:1px;background:#E1251B;margin-bottom:20px"></div>
       </div>
+      ${photoRows.join('\n      ')}
     </div>` : '';
 
-  const html = `<!DOCTYPE html>
+  return `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>${esc(meta.quoteNo)}</title>
+<title>${E(meta.quoteNo)}</title>
 <style>
 ${QB_HDR_FONT_CSS}
 * { box-sizing: border-box; margin: 0; padding: 0; }
 body {
-  font-family: -apple-system, 'Helvetica Neue', Arial, sans-serif;
+  font-family: ${bodyFont};
   color: #1a1a1a; background: #fff;
   /* 681px is the portal's quotation width: with the page margins below the header lands exactly where the portal's PDF has it */
   width: 681px; margin: 0 auto; padding: 0 0 48px;
   font-size: 12px; line-height: 1.45;
 }
 ${QB_HDR_CSS}
+${pdf ? `body { text-rendering: geometricPrecision; font-variant-ligatures: none; }` : `
 .print-bar {
   position: fixed; top: 0; left: 0; right: 0;
   background: #1f2937; padding: 9px 20px;
@@ -4237,7 +4278,7 @@ ${QB_HDR_CSS}
 }
 .print-btn:hover { background: #c01f17; }
 .print-note { color: rgba(255,255,255,0.65); font-size: 12px; }
-body { padding-top: 62px; }
+body { padding-top: 62px; }`}
 @page { margin: 54px 55px 68px 57px; size: A4; }
 @media print {
   body { margin: 0; padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -4246,25 +4287,27 @@ body { padding-top: 62px; }
 </style>
 </head>
 <body>
-
+${pdf ? '' : `
 <div class="print-bar">
   <button class="print-btn" onclick="window.print()">🖨️ Print / Save as PDF</button>
   <span class="print-note">Use Print → Save as PDF</span>
 </div>
-
-${qbHeaderHtml(qbHeaderData(meta.hdr), QB_LOGO_DATA_URI)}
+`}
+<div data-b>${qbHeaderHtml(qbHeaderData(hdrIn), QB_LOGO_DATA_URI)}</div>
 <div style="height:16px"></div>
 
-${meta.message ? `<div style="background:#fafafa;border:1px solid #e5e7eb;padding:10px 14px;margin-bottom:14px;font-size:11px;color:#333;white-space:pre-wrap;line-height:1.5">${stylePicRefs(meta.message)}</div>` : ''}
+${meta.message ? `<div data-b style="background:#fafafa;border:1px solid #e5e7eb;padding:10px 14px;margin-bottom:14px;font-size:11px;color:#333;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5">${stylePicRefs(meta.message)}</div>` : ''}
 
 <!-- QUOTED WORK heading -->
+<div data-b="keep">
 <div style="font-size:11.5px;font-weight:800;text-transform:uppercase;letter-spacing:0.4px;color:#1a1a1a;margin-bottom:6px">QUOTED WORK</div>
 <div style="height:1px;background:#ccc;margin-bottom:0"></div>
+</div>
 
 <!-- Line items table -->
 <table style="width:100%;border-collapse:collapse;margin-bottom:0">
   <thead>
-    <tr style="background:#f3f4f6;border-top:1px solid #d1d5db;border-bottom:1px solid #d1d5db">
+    <tr data-b="keep rep" style="background:#f3f4f6;border-top:1px solid #d1d5db;border-bottom:1px solid #d1d5db">
       <th style="padding:7px 10px;text-align:left;font-size:8.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:#374151">DESCRIPTION</th>
       <th style="padding:7px 10px;text-align:right;font-size:8.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:#374151;width:44px">QTY</th>
       <th style="padding:7px 10px;text-align:right;font-size:8.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:#374151;width:84px">UNIT PRICE</th>
@@ -4275,10 +4318,10 @@ ${meta.message ? `<div style="background:#fafafa;border:1px solid #e5e7eb;paddin
   <tbody>${linesHtml}</tbody>
 </table>
 
-<div style="height:1px;background:#d1d5db;margin-bottom:22px"></div>
+<div data-b="keep" style="height:1px;background:#d1d5db;margin-bottom:22px"></div>
 
 <!-- Bottom: How to approve (left) + Totals (right) -->
-<table style="width:100%;border-collapse:collapse;margin-bottom:16px">
+<table data-b="keep" style="width:100%;border-collapse:collapse;margin-bottom:16px">
   <tr style="vertical-align:top">
     <td style="width:54%;padding-right:20px">
       <table style="width:100%;border-collapse:collapse;border:1px solid #d1d5db">
@@ -4287,7 +4330,7 @@ ${meta.message ? `<div style="background:#fafafa;border:1px solid #e5e7eb;paddin
             <div style="font-size:8.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.7px;color:#888;margin-bottom:8px">HOW TO APPROVE</div>
             <div style="font-size:10.5px;color:#333;line-height:1.55;margin-bottom:12px">Review every line, then approve or decline this quotation in your client portal. Nothing is booked and nothing is owed until you approve it.</div>
             <div style="font-size:8.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.7px;color:#888;margin-bottom:5px">QUOTATION REFERENCE</div>
-            <div style="font-size:17px;font-weight:900;color:#1a1a1a">${esc(meta.quoteNo)}</div>
+            <div style="font-size:17px;font-weight:900;color:#1a1a1a">${E(meta.quoteNo)}</div>
           </td>
         </tr>
       </table>
@@ -4315,33 +4358,108 @@ ${meta.message ? `<div style="background:#fafafa;border:1px solid #e5e7eb;paddin
 </table>
 
 <!-- Please note -->
-<div style="border-top:1px solid #e5e7eb;padding-top:10px;margin-bottom:16px;display:flex;gap:10px;align-items:baseline">
+<div data-b="keep" style="border-top:1px solid #e5e7eb;padding-top:10px;margin-bottom:16px;display:flex;gap:10px;align-items:baseline">
   <span style="font-size:8.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.7px;color:#888;flex-shrink:0">PLEASE NOTE</span>
   <span style="font-size:10px;color:#555;line-height:1.5">This is a quotation, not an invoice — nothing is payable on this document. An invoice is issued once the work is done.</span>
 </div>
 
 <!-- Footer -->
-<div style="border-top:1px solid #e5e7eb;padding-top:8px;display:flex;justify-content:space-between;align-items:center;font-size:10px;color:#999">
-  <span>${esc(meta.quoteNo)}</span>
+<div data-b style="border-top:1px solid #e5e7eb;padding-top:8px;display:flex;justify-content:space-between;align-items:center;font-size:10px;color:#999">
+  <span>${E(meta.quoteNo)}</span>
   <span>GB Electrical · NICEIC Approved Contractor 15476506</span>
-  <span>Page 1 of 1</span>
+  <span data-pg>Page 1 of 1</span>
 </div>
 
 ${photosSection}
 </body>
 </html>`;
+}
+
+// Photo -> a JPEG small enough for a PDF (long side at most 1400 px). Drawing it on a canvas also applies the photo's
+// rotation and puts a transparent signature on white paper.
+async function _qbPhotoJpeg(url) {
+  const src = await _qbFetchImageAsBase64(url);
+  const img = new Image();
+  img.src = src;
+  await img.decode();
+  const k = Math.min(1, 1400 / Math.max(img.naturalWidth, img.naturalHeight));
+  const cv = document.createElement('canvas');
+  cv.width  = Math.max(1, Math.round(img.naturalWidth  * k));
+  cv.height = Math.max(1, Math.round(img.naturalHeight * k));
+  const cx = cv.getContext('2d');
+  cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height);
+  cx.drawImage(img, 0, 0, cv.width, cv.height);
+  return cv.toDataURL('image/jpeg', 0.85);
+}
+
+// The PDF engine (quote-pdf.js and its fonts) is only fetched when a quotation PDF is first asked for
+const _QB_PDF_V = '20261224a';
+let _qbPdfLoading = null;
+function _qbLoadPdfEngine() {
+  if (window.QBPDF) return Promise.resolve();
+  if (_qbPdfLoading) return _qbPdfLoading;
+  const add = src => new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = src; s.onload = resolve;
+    s.onerror = () => reject(new Error('could not load ' + src.split('?')[0] + ' - check the internet connection and try again'));
+    document.head.appendChild(s);
+  });
+  _qbPdfLoading = add('quote-pdf-fonts.js?v=' + _QB_PDF_V).then(() => add('quote-pdf.js?v=' + _QB_PDF_V))
+    .catch(e => { _qbPdfLoading = null; throw e; });
+  return _qbPdfLoading;
+}
+
+// The quotation as a real PDF file (text, fonts, photos, and "[Pic N]" links that jump to the photo inside the PDF).
+// Returns { blob, pages, failed } where failed lists the photos that could not be loaded (drawn as a grey "could not be loaded" box).
+async function _qbMakePdf(meta, selectedPhotos) {
+  if (typeof qbHeaderHtml !== 'function' || !meta.hdr) throw new Error('quotation header did not load — reload the page and try again');
+  await _qbLoadPdfEngine();
+  const photos = _qbOrderedPhotos(selectedPhotos), failed = [];
+  let next = 0;
+  await Promise.all([0, 1, 2, 3].map(async () => {      // four photos at a time
+    while (next < photos.length) {
+      const p = photos[next++];
+      try { p.dataUri = await _qbPhotoJpeg(p.imageUrl); }
+      catch (_) { failed.push(p.label || p.kind || 'a photo'); }
+    }
+  }));
+  const html = _qbQuoteHtml(meta, photos, true);
+  const fr = document.createElement('iframe');
+  fr.setAttribute('aria-hidden', 'true');
+  fr.style.cssText = 'position:fixed;left:-10000px;top:0;width:820px;height:1200px;border:0;visibility:hidden';
+  try {
+    await new Promise((resolve, reject) => { fr.onload = resolve; fr.onerror = reject; fr.srcdoc = html; document.body.appendChild(fr); });
+    const d = fr.contentDocument;
+    await Promise.all(['400 12px "GBQ Sans"', '700 12px "GBQ Sans"', '700 12px "GBQ Mono"'].map(f => d.fonts.load(f)));
+    await d.fonts.ready;
+    await Promise.all([...d.images].map(i => i.decode().catch(() => {})));
+    const bytes = await QBPDF.render(d, { title: meta.quoteNo });
+    return { blob: new Blob([bytes], { type: 'application/pdf' }), pages: bytes.pages, failed };
+  } finally {
+    fr.remove();
+  }
+}
+
+function _qbSaveFile(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a   = document.createElement('a');
+  a.href = url; a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 8000);
+}
+
+// Fallback if the PDF cannot be built: the printable page (opened in a new tab, or saved as .html with opts.download)
+async function _qbDownloadHtml(meta, selectedPhotos, opts = {}) {
+  // The header is drawn by quote-header.js so it matches the portal's own quotation PDF exactly
+  if (typeof qbHeaderHtml !== 'function' || !meta.hdr) throw new Error('quotation header did not load — reload the page and try again');
+  setStatus('Opening PDF…');
+  const html = _qbQuoteHtml(meta, _qbOrderedPhotos(selectedPhotos), false);
 
   if (opts.download) {
     // Trigger a direct file download (no print dialog) — file lands in Downloads
-    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-    const url  = URL.createObjectURL(blob);
-    const a    = document.createElement('a');
-    a.href = url;
-    a.download = `Quotation-${meta.quoteNo}.html`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 8000);
+    _qbSaveFile(new Blob([html], { type: 'text/html;charset=utf-8' }), `Quotation-${meta.quoteNo}.html`);
     return;
   }
 
