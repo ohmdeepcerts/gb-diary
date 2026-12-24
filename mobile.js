@@ -370,7 +370,7 @@
   var NOTEQ = 'm_notes_q', SYNCKEY = 'm_chase_sync';
   function jget(k, d) { try { var v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } }
   function jset(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
-  function money(n) { return '\u00a3' + Number(n || 0).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  function money(n) { n = Number(n || 0); return (n < 0 ? '-' : '') + '\u00a3' + Math.abs(n).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
   function stampText(iso) { return new Date(iso).toLocaleString('en-GB', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).replace(',', ''); }
   function who() { return safe(function () { return (user && (user.name || user.email)) || 'Staff'; }, 'Staff'); }
   var toastT = null;
@@ -478,7 +478,7 @@
     var orig = window.buildJobDetail;
     window.buildJobDetail = function (data, jobId) {
       var frag = orig.apply(this, arguments);
-      if (isPhone()) { safe(function () { addDocs(frag, data || {}, jobId); }); safe(function () { addTools(frag, data || {}, jobId); }); }
+      if (isPhone()) { safe(function () { addDocs(frag, data || {}, jobId); }); safe(function () { addTools(frag, data || {}, jobId); }); safe(function () { addExtras(frag, data || {}); }); }
       return frag;
     };
     window.buildJobDetail._m = true;
@@ -687,7 +687,7 @@
   function chaseTick() {
     if (!$('#view-invoices.active') || typeof _invAllItems === 'undefined' || !_invAllItems.length) return;
     if (!syncing && Date.now() - lastSyncTry > 90000) syncChase();
-    paintStamps();
+    paintStamps(); paintMoneyStamps();
   }
 
   // ── Staying signed in ───────────────────────────────────────────────────────
@@ -1149,10 +1149,13 @@
     });
     var byDate = function (a, b) { return a.date.localeCompare(b.date); };
     [A, B, C, D].forEach(function (l) { l.sort(byDate); });
+    // a job that runs over several days is in the week lists once per day: show it once, with how many days it covers
+    function once(l) { var m = {}, out = []; l.forEach(function (x) { var k = x.j.id; if (m[k]) { m[k].days++; return; } x.days = 1; m[k] = x; out.push(x); }); return out; }
+    A = once(A); B = once(B); C = once(C); D = once(D);
     function row(x) {
       var j = x.j, ttl = (String(j.title || '').trim() && String(j.title).trim() !== '-') ? j.title : String(j.description || '').split('\n')[0];
       return '<button type="button" class="m-att-r" data-id="' + esc(j.id) + '"><div class="t">' + esc(String(j.job_no || '').replace('JOB-', '#') + ' ' + ttl) + '</div><div class="s">' + esc(safe(function () { return jobAddr(j); }, '') || '') + '</div>' +
-        '<div class="d">' + esc(shortDay(x.date)) + (x.eng ? ' \u00b7 ' + esc(x.eng) : '') + (safe(function () { return jobTime(j); }, '') ? ' \u00b7 ' + esc(jobTime(j)) : '') + '</div></button>';
+        '<div class="d">' + esc(shortDay(x.date)) + (x.days > 1 ? ' \u00b7 runs ' + x.days + ' days' : '') + (x.eng ? ' \u00b7 ' + esc(x.eng) : '') + (safe(function () { return jobTime(j); }, '') ? ' \u00b7 ' + esc(jobTime(j)) : '') + '</div></button>';
     }
     function sec(title, hint, list) {
       if (!list.length) return '';
@@ -1171,6 +1174,298 @@
       if (e.target.closest('#m-att-inv')) { sh.close(); closeEng(); safe(function () { switchView('invoices'); }); setTimeout(update, 300); return; }
       if (r) { sh.close(); openSheet(r.dataset.id); }
     };
+  }
+
+  // ── Money: the Invoices screen as a proper phone screen ─────────────────────
+  // The original invoice list stays underneath as the engine (its tabs, filters, pages, email form and payment form). These
+  // cards are a new face on exactly the rows it shows, and every button here presses the matching original button or sheet,
+  // so nothing behaves differently - it just looks and reads better.
+  var ICN = {
+    phone: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/>',
+    mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
+    chat: '<path d="M21 11.5a8.4 8.4 0 0 1-12.4 7.4L3 20.5l1.6-5.1A8.4 8.4 0 1 1 21 11.5z"/>',
+    file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',
+    pound: '<path d="M17.5 6.5A4 4 0 0 0 10 8c0 1.6.5 3 .5 4.5S9.5 16 8 17.5h9.5M7 12h8"/>',
+    user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+    spark: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 3v4M17 5h4"/>',
+    check: '<path d="m5 12 5 5 9-10"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    job: '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"/>',
+    image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-8 9"/>',
+    pen: '<path d="M3 21l4-1 12-12a2.8 2.8 0 0 0-4-4L3 16z"/>',
+    pin: '<path d="M12 21s7-5.6 7-11a7 7 0 0 0-14 0c0 5.4 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/>',
+    x: '<path d="M6 6l12 12M18 6 6 18"/>',
+    left: '<path d="m15 6-6 6 6 6"/>',
+    right: '<path d="m9 6 6 6-6 6"/>'
+  };
+  function ic(n) { return '<svg class="m-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICN[n] || '') + '</svg>'; }
+  var HUES = [212, 162, 28, 276, 340, 190, 46, 250];
+  function hueOf(s) { var h = 0; s = String(s || ''); for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return HUES[h % HUES.length]; }
+  function initialsOf(n) { var p = String(n || '?').replace(/[^A-Za-z0-9 ]/g, ' ').trim().split(/\s+/); return ((p[0] || '?').charAt(0) + (p.length > 1 ? p[1].charAt(0) : '')).toUpperCase(); }
+  function lateDays(iso) { if (!iso) return null; var d = new Date(iso); if (isNaN(d.getTime())) return null; var a = new Date(); a.setHours(0, 0, 0, 0); d.setHours(0, 0, 0, 0); return Math.round((a - d) / 864e5); }
+  function dShort(iso) { var d = new Date(iso); if (isNaN(d.getTime())) return ''; var o = { day: 'numeric', month: 'short' }; if (d.getFullYear() !== new Date().getFullYear()) o.year = '2-digit'; return d.toLocaleDateString('en-GB', o); }
+  // One answer to "what state is this invoice in?" used by the cards, the chart and the sheet
+  function invInfo(i) {
+    var st = i.effectiveStatus || (i.settled ? 'paid' : 'current'), total = Number(i.total || 0);
+    var bal = Math.max(0, i.balance != null ? Number(i.balance) : total - Number(i.paidAmount || 0));
+    if (i.kind === 'credit_note' || /^INV-CR/i.test(i.invoiceNo || '')) return { k: 'credit', t: 'Credit note', bal: 0, open: false };
+    if (st === 'void') return { k: 'void', t: 'Void', bal: 0, open: false };
+    if (st === 'paid' || i.settled) return { k: 'paid', t: 'Paid', bal: 0, open: false };
+    if (st === 'draft') return { k: 'draft', t: 'Draft', bal: bal || total, open: false };
+    var l = lateDays(i.dueAt), open = bal > 0;
+    if (l != null && l > 0) return { k: 'late', t: l + (l === 1 ? ' day late' : ' days late'), bal: bal, late: l, sev: l > 60 ? 3 : l > 30 ? 2 : 1, open: open };
+    if (l === 0) return { k: 'due', t: 'Due today', bal: bal, late: 0, open: open };
+    if (l != null) return { k: 'soon', t: 'Due in ' + (-l) + (l === -1 ? ' day' : ' days'), bal: bal, late: l, open: open };
+    return { k: 'open', t: 'Outstanding', bal: bal, open: open };
+  }
+  var AGES = [{ k: 'nd', t: 'Not due', col: '#22c55e' }, { k: 'a1', t: '1\u201330 days', col: '#f5b400' }, { k: 'a2', t: '31\u201360 days', col: '#f97316' }, { k: 'a3', t: '61\u201390 days', col: '#ef4444' }, { k: 'a4', t: '90+ days', col: '#b91c1c' }];
+  function ageKey(l) { return l == null || l <= 0 ? 'nd' : l <= 30 ? 'a1' : l <= 60 ? 'a2' : l <= 90 ? 'a3' : 'a4'; }
+  function ageRange(k) { var t = todayISO(); return k === 'nd' ? [t, ''] : k === 'a1' ? [addDays(t, -30), addDays(t, -1)] : k === 'a2' ? [addDays(t, -60), addDays(t, -31)] : k === 'a3' ? [addDays(t, -90), addDays(t, -61)] : ['', addDays(t, -91)]; }
+  function curAge() { for (var i = 0; i < AGES.length; i++) { var r = ageRange(AGES[i].k); if (safe(function () { return _invDateFrom; }, '') === r[0] && safe(function () { return _invDateTo; }, '') === r[1]) return AGES[i].k; } return ''; }
+  function setInvFilter(o) {
+    safe(function () {
+      if ('from' in o) { _invDateFrom = o.from; var f = $('#inv-date-from'); if (f) f.value = o.from; }
+      if ('to' in o) { _invDateTo = o.to; var t = $('#inv-date-to'); if (t) t.value = o.to; }
+      if ('query' in o) { _invQuery = o.query; var q = $('#inv-search'); if (q) q.value = o.query; }
+    });
+    safe(function () { return _loadInvoices(true); });
+  }
+  var heroShown = null, snap = null, lastPage = null;
+  function countUp(el, from, to) {
+    if (!el) return;
+    if (from == null || from === to || (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) { el.textContent = money(to); return; }
+    var t0 = performance.now(), dur = 700;
+    (function step(t) { var p = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - p, 3); el.textContent = money(from + (to - from) * e); if (p < 1) requestAnimationFrame(step); })(t0);
+  }
+  var CHASE_LBL = { '': 'All', 'not-wa': 'Not WhatsApp\u2019d', 'not-email': 'Not emailed', 'not-both': 'Not contacted', 'wa-7d+': 'WhatsApp 7d+ ago' };
+  function paintMoney() {
+    var view = $('#view-invoices.active'), body = $('#inv-body');
+    if (!view || !body || !isPhone() || typeof _invAllItems === 'undefined') return;
+    $$('#m-money, #m-ml', body).forEach(function (n) { n.remove(); });
+    view.classList.remove('m-mon');
+    var rows = $$('tr.inv-row', body);
+    if (!rows.length && $('.loading-row', body)) return;
+    var all = _invAllItems, tot = _invTotals || {};
+    // The chart and the "biggest balances" need every open invoice. When a filter (search, dates, a tab) is on, the list holds only
+    // part of them, so the last unfiltered list is kept and used instead; otherwise tapping a bar would make the chart vanish.
+    var narrowed = !!(safe(function () { return _invQuery || _invDateFrom || _invDateTo; }, '')) || safe(function () { return _invView; }, 'outstanding') !== 'outstanding';
+    if (!narrowed) snap = all.slice();
+    var src = snap || all, open = src.filter(function (i) { return invInfo(i).open; });
+    var owed = tot.owedPence != null ? tot.owedPence / 100 : open.reduce(function (s, i) { return s + invInfo(i).bal; }, 0);
+    // ageing buckets (money still owed, by how late it is)
+    var bk = {}; AGES.forEach(function (a) { bk[a.k] = { n: 0, v: 0 }; });
+    open.forEach(function (i) { var s = invInfo(i), b = bk[ageKey(s.late)]; b.n++; b.v += s.bal; });
+    var sum = open.reduce(function (s, i) { return s + invInfo(i).bal; }, 0), cur = curAge();
+    // who owes the most
+    var by = {};
+    open.forEach(function (i) { var nm = (i.contactName || '').trim(); if (!nm) return; var g = by[nm] || (by[nm] = { nm: nm, v: 0, n: 0 }); g.v += invInfo(i).bal; g.n++; });
+    var deb = Object.keys(by).map(function (k) { return by[k]; }).sort(function (a, b) { return b.v - a.v; }).slice(0, 6);
+    // a short plain-English summary worked out from the same numbers
+    var lateV = sum - bk.nd.v, lateN = open.length - bk.nd.n, parts = [];
+    if (lateN) parts.push('<b>' + money(lateV) + '</b> is overdue across ' + lateN + (lateN === 1 ? ' invoice' : ' invoices') + '.');
+    var worst = AGES.slice(1).sort(function (a, b) { return bk[b.k].v - bk[a.k].v; })[0];
+    if (worst && bk[worst.k].v > 0 && lateV > 0 && bk[worst.k].v / lateV > 0.45) parts.push('Most of it (' + money(bk[worst.k].v) + ') is ' + worst.t.replace(' days', ' days late').replace('90+ days late', 'over 90 days late') + '.');
+    if (deb[0] && deb[0].v > 0) parts.push(esc(deb[0].nm) + ' owes the most: ' + money(deb[0].v) + '.');
+    var never = open.filter(function (i) { return !_invWaLog[i.id] && !lastEmail(i.id) && invInfo(i).late > 0; }).length;
+    if (never) parts.push('<b>' + never + '</b> overdue ' + (never === 1 ? 'invoice has' : 'invoices have') + ' never been chased.');
+    var basis = src.length >= 500 ? 'latest ' + src.length + ' invoices' : src.length + ' invoices';
+    var money_ = document.createElement('div'); money_.id = 'm-money';
+    var seg = AGES.map(function (a) { var b = bk[a.k]; return b.v > 0 ? '<button type="button" data-age="' + a.k + '" class="' + (cur === a.k ? 'on' : '') + '" style="flex:' + Math.max(b.v, sum * 0.035) + ';background:' + a.col + '" aria-label="' + a.t + '"></button>' : ''; }).join('');
+    var leg = AGES.map(function (a) { var b = bk[a.k]; return b.n ? '<button type="button" data-age="' + a.k + '" class="' + (cur === a.k ? 'on' : '') + '"><i style="background:' + a.col + '"></i><b>' + money(b.v).replace('.00', '') + '</b><span>' + a.t + '</span></button>' : ''; }).join('');
+    var fl = $$('#inv-top [data-chasefil]').map(function (c) { var k = c.dataset.chasefil || ''; return '<button type="button" data-chase="' + esc(k) + '" class="' + (c.classList.contains('active') ? 'on' : '') + '">' + esc(CHASE_LBL[k] != null ? CHASE_LBL[k] : c.textContent.trim()) + '</button>'; }).join('');
+    var act = [];
+    if (cur) act.push('<button type="button" data-clear="age">' + esc(AGES.filter(function (a) { return a.k === cur; })[0].t) + (cur === 'nd' ? '' : ' late') + ic('x') + '</button>');
+    if (safe(function () { return _invQuery; }, '')) act.push('<button type="button" data-clear="q">\u201c' + esc(_invQuery) + '\u201d' + ic('x') + '</button>');
+    money_.innerHTML =
+      '<div class="m-hero"><div class="m-hero-k">Owed to you</div><div class="m-hero-amt" id="m-hero-amt">' + money(heroShown == null ? 0 : heroShown) + '</div>' +
+      '<div class="m-hero-chips"><button type="button" data-go="overdue"><b>' + (tot.overdue != null ? tot.overdue : '\u2014') + '</b> overdue</button><button type="button" data-go="draft"><b>' + (tot.drafts != null ? tot.drafts : '\u2014') + '</b> drafts</button></div>' +
+      (sum > 0 ? '<div class="m-age"><div class="m-age-t"><span>How late is it?</span><em>' + basis + '</em></div><div class="m-age-bar">' + seg + '</div><div class="m-age-leg">' + leg + '</div></div>' : '') + '</div>' +
+      (parts.length ? '<div class="m-sum">' + ic('spark') + '<p>' + parts.join(' ') + '</p></div>' : '') +
+      (deb.length ? '<div class="m-sec">Biggest balances</div><div class="m-deb">' + deb.map(function (g) { return '<button type="button" class="m-deb-c" data-q="' + esc(g.nm) + '"><span class="m-av" style="--h:' + hueOf(g.nm) + '">' + esc(initialsOf(g.nm)) + '</span><b>' + money(g.v).replace('.00', '') + '</b><span class="n">' + esc(g.nm) + '</span><em>' + g.n + (g.n === 1 ? ' invoice' : ' invoices') + '</em></button>'; }).join('') + '</div>' : '') +
+      (fl ? '<div class="m-fl"><span class="m-fl-l">Chasing</span>' + fl + '</div>' : '') + (act.length ? '<div class="m-act">' + act.join('') + '</div>' : '');
+    var list = document.createElement('div'); list.id = 'm-ml';
+    var cards = rows.map(function (r, n) { var inv = all.filter(function (i) { return i.id === r.dataset.invid; })[0]; return inv ? cardHtml(inv, r, n) : ''; }).join('');
+    list.innerHTML = cards || '<div class="m-empty-i">' + ic('check') + '<b>Nothing here</b><span>No invoices match these filters.</span></div>';
+    var first = body.firstChild; body.insertBefore(money_, first); body.insertBefore(list, first);
+    view.classList.add('m-mon');
+    // going to another page of invoices starts at the first card, not wherever the last page was scrolled to
+    var pg = safe(function () { return _invPage; }, 1);
+    if (lastPage != null && pg !== lastPage) body.scrollTop = Math.max(0, list.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop - 8);
+    lastPage = pg;
+    countUp($('#m-hero-amt', money_), heroShown, owed); heroShown = owed;
+    money_.onclick = function (e) {
+      var g;
+      if ((g = e.target.closest('[data-age]'))) { var k = g.dataset.age, r = ageRange(k); if (curAge() === k) setInvFilter({ from: '', to: '' }); else setInvFilter({ from: r[0], to: r[1], query: '' }); return; }
+      if ((g = e.target.closest('[data-q]'))) { setInvFilter({ query: g.dataset.q, from: '', to: '' }); return; }
+      if ((g = e.target.closest('[data-chase]'))) { var c = $$('#inv-top [data-chasefil]').filter(function (x) { return (x.dataset.chasefil || '') === g.dataset.chase; })[0]; if (c) c.click(); return; }
+      if ((g = e.target.closest('[data-go]'))) { var tb = $('#inv-top [data-invtab="' + g.dataset.go + '"]'); if (tb) tb.click(); return; }
+      if ((g = e.target.closest('[data-clear]'))) { if (g.dataset.clear === 'age') setInvFilter({ from: '', to: '' }); else setInvFilter({ query: '' }); return; }
+    };
+    list.onclick = function (e) {
+      var card = e.target.closest('.m-ic-card'); if (!card) return;
+      var id = card.dataset.id, row = $('tr.inv-row[data-invid="' + id + '"]', body), inv = _invAllItems.filter(function (i) { return i.id === id; })[0], b = e.target.closest('[data-a]');
+      if (!inv) return;
+      if (b) { cardAct(b.dataset.a, inv, row); return; }
+      invSheet(inv, row);
+    };
+  }
+  function stampsHtml(i) {
+    var wa = _invWaLog[i.id], em = lastEmail(i.id), out = '';
+    if (wa) out += '<span class="wa">' + ic('chat') + 'Chased ' + stampText(wa.time).split(' ')[0] + '</span>';
+    if (em) out += '<span class="em">' + ic('mail') + 'Emailed ' + stampText(em.time).split(' ')[0] + '</span>';
+    return out;
+  }
+  function cardHtml(i, r, n) {
+    var s = invInfo(i), nm = i.contactName || 'No name', addr = i.siteAddress || i.contactAddress || '', total = Number(i.total || 0), paid = Number(i.paidAmount || 0);
+    var amt = s.k === 'credit' ? total : (s.bal > 0 ? s.bal : total), prog = paid > 0 && s.bal > 0 && total > 0 ? Math.min(100, Math.round(paid / total * 100)) : 0;
+    var canChase = s.open && s.k !== 'draft', owner = _invOwnerMap[i.id];
+    var btn = function (a, icn, lbl, off) { return '<button type="button" data-a="' + a + '"' + (off ? ' class="off"' : '') + '>' + ic(icn) + '<span>' + lbl + '</span></button>'; };
+    var acts = '';
+    if (canChase) acts = btn('chase', 'chat', 'Chase', !$('.inv-wa-btn', r)) + btn('email', 'mail', 'Email', !$('.inv-email-btn', r)) + btn('pdf', 'file', 'PDF') + btn('pay', 'pound', 'Payment');
+    else if (s.k === 'draft') acts = btn('email', 'mail', 'Send', !$('.inv-email-btn', r)) + btn('pdf', 'file', 'PDF') + btn('job', 'job', 'Job', !i.jobId);
+    else acts = btn('pdf', 'file', 'PDF') + btn('job', 'job', 'Job', !i.jobId);
+    return '<div class="m-ic-card k-' + s.k + (s.sev ? ' s' + s.sev : '') + '" data-id="' + esc(i.id) + '" style="--n:' + Math.min(n, 12) + '">' +
+      '<div class="m-ic-top" role="button" tabindex="0" aria-label="Open ' + esc(i.invoiceNo || 'invoice') + ', ' + esc(nm) + '"><span class="m-av" style="--h:' + hueOf(nm) + '">' + esc(initialsOf(nm)) + '</span>' +
+      '<div class="m-ic-who"><b>' + esc(nm) + '</b><span>' + (addr ? ic('pin') + esc(addr) : esc(i.invoiceNo || '')) + '</span></div>' +
+      '<div class="m-ic-amt"><b>' + money(amt) + '</b><span class="m-pill k-' + s.k + (s.sev ? ' s' + s.sev : '') + '">' + esc(s.t) + '</span></div></div>' +
+      (prog ? '<div class="m-prog"><i style="width:' + prog + '%"></i></div><div class="m-prog-t">' + money(paid) + ' paid of ' + money(total) + '</div>' : '') +
+      '<div class="m-ic-meta"><span>' + esc(i.invoiceNo || '') + '</span>' + (i.jobNo ? '<span>' + esc(i.jobNo) + '</span>' : '') + (i.dueAt ? '<span>Due ' + dShort(i.dueAt) + '</span>' : '') + (owner ? '<span class="own">' + ic('user') + esc(owner) + '</span>' : '') + '</div>' +
+      '<div class="m-ic-st" data-st>' + stampsHtml(i) + '</div>' +
+      '<div class="m-ic-acts">' + acts + '</div></div>';
+  }
+  function cardAct(a, inv, row) {
+    var press = function (sel, miss) { var b = row && $(sel, row); if (b) b.click(); else toast(miss); };
+    if (a === 'chase') press('.inv-wa-btn', 'There is no phone number on this invoice.');
+    else if (a === 'email') press('.inv-email-btn', 'There is no email address on this invoice.');
+    else if (a === 'pdf') pdfSheet('inv', inv.id, 'Invoice ' + (inv.invoiceNo || ''), inv.invoiceNo || 'Invoice');
+    else if (a === 'pay') { var p = $('[data-rpay="' + inv.id + '"]'); if (p) p.click(); else toast('This invoice cannot take a payment.'); }
+    else if (a === 'job') { if (inv.jobId) openSheet(inv.jobId); }
+  }
+  // Keeps the "Chased / Emailed" stamps on the cards in step with the log (runs with the 2 s chase tick)
+  function paintMoneyStamps() {
+    $$('#m-ml .m-ic-card').forEach(function (c) {
+      var i = _invAllItems.filter(function (x) { return x.id === c.dataset.id; })[0], el = $('[data-st]', c); if (!i || !el) return;
+      var h = stampsHtml(i); if (el.innerHTML !== h) el.innerHTML = h;
+    });
+  }
+  function installMoney() {
+    if (typeof _renderInvoicePage !== 'function' || window._renderInvoicePage._m) return;
+    var orig = window._renderInvoicePage;
+    window._renderInvoicePage = function () { var r = orig.apply(this, arguments); if (isPhone()) safe(paintMoney); return r; };
+    window._renderInvoicePage._m = true;
+  }
+
+  // One invoice in full: ring, who, timeline, lines and the big buttons
+  function ownerSheet(i) {
+    var map = _invOwnerMap, cur = map[i.id] || '', names = Object.keys(map).map(function (k) { return map[k]; }).concat(['Mandeep', 'Afzal']).filter(function (n, x, a) { return n && a.indexOf(n) === x; }).sort();
+    var sh = dsOpen('Who is chasing this?', '<div class="m-ds-sub">' + esc(i.contactName || 'This client') + ' \u00b7 this applies to all of their invoices. It is a label kept on this device.</div><div class="m-ds-chips" id="m-ow">' +
+      names.map(function (n) { return '<button type="button" data-n="' + esc(n) + '"' + (n === cur ? ' class="on"' : '') + '>' + esc(n) + '</button>'; }).join('') + '</div>' +
+      '<div class="m-ds-lbl">Or add a name</div><input type="text" id="m-ow-in" maxlength="30" placeholder="Name"><button type="button" class="m-ds-btn pri" id="m-ow-add">Use this name</button>' + (cur ? '<button type="button" class="m-ds-btn" id="m-ow-no">Remove the label</button>' : ''));
+    if (!sh) return;
+    var phone = String(i.contactPhone || '').replace(/[\s\-().]/g, '');
+    function apply(name) {
+      _invAllItems.filter(function (x) { return x.id === i.id || (phone && String(x.contactPhone || '').replace(/[\s\-().]/g, '') === phone) || (i.contactId && x.contactId === i.contactId); })
+        .forEach(function (x) { if (name) _invOwnerMap[x.id] = name; else delete _invOwnerMap[x.id]; });
+      try { localStorage.setItem('_invOwnerMap', JSON.stringify(_invOwnerMap)); } catch (e) {}
+      sh.close(); safe(function () { _renderInvoicePage(); }); toast(name ? 'Label set to ' + name : 'Label removed');
+    }
+    $('#m-ow', sh.root).onclick = function (e) { var b = e.target.closest('button'); if (b) apply(b.dataset.n); };
+    $('#m-ow-add', sh.root).onclick = function () { var v = $('#m-ow-in', sh.root).value.trim(); if (v) apply(v); };
+    var no = $('#m-ow-no', sh.root); if (no) no.onclick = function () { apply(''); };
+  }
+  function when(iso, withTime) { var d = new Date(iso); if (isNaN(d.getTime())) return ''; return d.toLocaleDateString('en-GB', d.getFullYear() !== new Date().getFullYear() ? { day: 'numeric', month: 'short', year: 'numeric' } : { day: 'numeric', month: 'short' }) + (withTime ? ', ' + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : ''); }
+  function timelineHtml(i, s, pays) {
+    var ev = [], total = Number(i.total || 0);
+    if (i.issuedAt) ev.push({ t: i.issuedAt, i: 'file', h: 'Invoice issued', s: money(total), tm: 1 });
+    var em = lastEmail(i.id); if (em) ev.push({ t: em.time, i: 'mail', h: 'Emailed to the client', s: em.user, tm: 1 });
+    var wa = _invWaLog[i.id]; if (wa) ev.push({ t: wa.time, i: 'chat', h: 'WhatsApp chase sent', s: wa.user, tm: 1 });
+    (pays || []).forEach(function (p) { var t = p.receivedAt || p.paidAt || p.date || p.createdAt; if (t) ev.push({ t: t, i: 'pound', h: 'Payment ' + money(p.amount || 0), s: [(p.method || p.paymentMethod || ''), p.reference || ''].filter(Boolean).join(' \u00b7 '), ok: 1 }); });
+    if (s.k === 'paid' && i.paidAt && !(pays || []).length) ev.push({ t: i.paidAt, i: 'check', h: 'Paid in full', ok: 1 });
+    if (i.dueAt && s.k !== 'credit') ev.push({ t: i.dueAt, i: 'clock', h: s.k === 'paid' ? 'Was due' : s.late > 0 ? 'Was due \u2014 ' + s.t : s.late === 0 ? 'Due today' : 'Due', s: '', due: s.late > 0 && s.open ? 2 : 1 });
+    ev.sort(function (a, b) { return new Date(a.t) - new Date(b.t); });
+    var none = s.open && s.k !== 'draft' && !wa && !em ? '<div class="m-tl-i warn"><i>' + ic('spark') + '</i><div><b>Not chased yet</b><span>No WhatsApp or email has been sent for this invoice.</span></div></div>' : '';
+    return ev.map(function (e) { return '<div class="m-tl-i' + (e.ok ? ' ok' : '') + (e.due === 2 ? ' bad' : '') + '"><i>' + ic(e.i) + '</i><div><b>' + esc(e.h) + '</b>' + (e.s ? '<span>' + esc(e.s) + '</span>' : '') + '</div><time>' + when(e.t, e.tm) + '</time></div>'; }).join('') + none;
+  }
+  async function invSheet(i, row) {
+    var s = invInfo(i), nm = i.contactName || 'No name', total = Number(i.total || 0), paid = Number(i.paidAmount || 0), pct = total > 0 ? Math.max(0, Math.min(100, paid / total * 100)) : 0, C = 2 * Math.PI * 44;
+    var left = s.k === 'credit' ? total : (s.bal > 0 ? s.bal : total), cap = s.k === 'credit' ? 'credit' : s.k === 'paid' ? 'paid in full' : s.k === 'draft' ? 'draft' : 'left to pay';
+    var phone = String(i.contactPhone || '').trim(), mail = String(i.contactEmail || '').trim(), canChase = s.open && s.k !== 'draft';
+    var big = function (a, icn, lbl, off) { return '<button type="button" data-a="' + a + '"' + (off ? ' class="off"' : '') + '>' + ic(icn) + '<span>' + lbl + '</span></button>'; };
+    var grid = (canChase ? big('chase', 'chat', 'Chase on WhatsApp', !(row && $('.inv-wa-btn', row))) : '') + big('email', 'mail', s.k === 'draft' ? 'Send invoice' : 'Email invoice', !(row && $('.inv-email-btn', row))) + big('pdf', 'file', 'PDF') + (canChase ? big('pay', 'pound', 'Record payment') : '') + big('job', 'job', 'Open job', !i.jobId) + (s.open ? big('owner', 'user', _invOwnerMap[i.id] ? 'Owner: ' + esc(_invOwnerMap[i.id]) : 'Set owner') : '');
+    var cache = _invDescCache[i.id] || {}, pays = i.payments && i.payments.length ? i.payments : (cache.payments || []), lines = cache.lineItems || [];
+    var lineHtml = function (ls) { return ls.length ? '<div class="m-sec">What it is for</div><div class="m-li">' + ls.map(function (l) { return '<div><span>' + esc(l.description || '') + (l.qty && l.qty !== 1 ? ' <em>\u00d7' + l.qty + '</em>' : '') + '</span><b>' + money(l.lineTotal != null ? l.lineTotal : (l.qty || 1) * (l.unitPrice || 0)) + '</b></div>'; }).join('') + '</div>' : ''; };
+    var sh = dsOpen(i.invoiceNo || 'Invoice',
+      '<div class="m-is"><span class="m-av lg" style="--h:' + hueOf(nm) + '">' + esc(initialsOf(nm)) + '</span><div class="m-is-w"><b>' + esc(nm) + '</b><span>' + esc(i.siteAddress || i.contactAddress || '') + '</span><span class="m-pill k-' + s.k + (s.sev ? ' s' + s.sev : '') + '">' + esc(s.t) + '</span></div></div>' +
+      '<div class="m-ring k-' + s.k + (s.sev ? ' s' + s.sev : '') + '"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="44" class="bg"/>' + (pct > 0 || s.k === 'paid' || s.k === 'credit' ? '<circle cx="50" cy="50" r="44" class="fg" stroke-dasharray="' + (C * (s.k === 'paid' || s.k === 'credit' ? 100 : pct) / 100).toFixed(1) + ' ' + C.toFixed(1) + '" transform="rotate(-90 50 50)"/>' : '') + '</svg><div><b>' + money(left) + '</b><span>' + cap + '</span></div></div>' +
+      '<div class="m-facts">' + (i.issuedAt ? '<div><span>Issued</span><b>' + when(i.issuedAt) + '</b></div>' : '') + (i.dueAt ? '<div><span>Due</span><b>' + when(i.dueAt) + '</b></div>' : '') + '<div><span>Total</span><b>' + money(total) + '</b></div>' + (paid ? '<div><span>Paid</span><b>' + money(paid) + '</b></div>' : '') + (i.jobNo ? '<div><span>Job</span><b>' + esc(i.jobNo) + '</b></div>' : '') + '</div>' +
+      ((phone || mail) ? '<div class="m-qa">' + (phone ? '<a class="m-qa-b" href="tel:' + esc(phone.replace(/[^\d+]/g, '')) + '">' + ic('phone') + 'Call</a>' : '') + (mail ? '<a class="m-qa-b" href="mailto:' + esc(mail) + '">' + ic('mail') + 'Mail</a>' : '') + '</div>' : '') +
+      '<div class="m-sec">What happened</div><div class="m-tl" id="m-tl">' + timelineHtml(i, s, pays) + '</div><div id="m-li">' + lineHtml(lines) + '</div>' +
+      '<div class="m-sec">Do something</div><div class="m-big" id="m-big">' + grid + '</div>');
+    if (!sh) return;
+    $('#m-big', sh.root).onclick = function (e) {
+      var b = e.target.closest('button[data-a]'); if (!b) return;
+      sh.close();
+      if (b.dataset.a === 'owner') { ownerSheet(i); return; }
+      cardAct(b.dataset.a, i, row);
+    };
+    if (!(cache.lineItems && cache.lineItems.length) || !pays.length) {      // not loaded yet: ask the portal (read only)
+      try {
+        var d = await trpcQuery('invoices.get', { invoiceId: i.id });
+        if (sh.closed) return;
+        var ls = d.items || [], ps = d.payments || [];
+        _invDescCache[i.id] = Object.assign({}, cache, { lineItems: ls, payments: ps, desc: cache.desc || '' });
+        var tl = $('#m-tl', sh.root), li = $('#m-li', sh.root);
+        if (tl) tl.innerHTML = timelineHtml(i, s, ps);
+        if (li) li.innerHTML = lineHtml(ls);
+      } catch (e) { /* the timeline above is still right */ }
+    }
+  }
+
+  // ── The job sheet: engineer visit times, photos and signatures (so you do not need the portal for these) ──
+  function visitHtml(d) {
+    var st = (d.visit_stamps || []).filter(function (x) { return x.checkin_at; });
+    if (!st.length) return '';
+    return '<div class="jd-section-title">Engineer on site</div><div class="m-vis">' + st.map(function (x) {
+      var a = new Date(x.checkin_at), b = x.checkout_at ? new Date(x.checkout_at) : null, hm = function (t) { return t.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); };
+      var mins = b ? Math.round((b - a) / 60000) : null, dur = mins == null ? 'still on site' : (mins >= 60 ? Math.floor(mins / 60) + 'h ' + (mins % 60) + 'm' : mins + ' min');
+      return '<div class="m-vis-i"><span class="m-av" style="--h:' + hueOf(x.engineer_name) + '">' + esc(initialsOf(x.engineer_name)) + '</span><div><b>' + esc(x.engineer_name || 'Engineer') + '</b><span>' + a.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) + ' \u00b7 arrived ' + hm(a) + (b ? ' \u00b7 left ' + hm(b) : '') + '</span></div><em>' + dur + '</em></div>';
+    }).join('') + '</div>';
+  }
+  // A full-screen viewer for the job's photos: swipe or use the arrows, "Open original" opens the file itself
+  var lb = null;
+  function lightbox(list, n) {
+    if (!lb) {
+      lb = document.createElement('div'); lb.id = 'm-lb'; lb.setAttribute('role', 'dialog'); lb.setAttribute('aria-modal', 'true');
+      lb.innerHTML = '<div class="m-lb-top"><span id="m-lb-n"></span><button type="button" data-x aria-label="Close">' + ic('x') + '</button></div><div class="m-lb-img"><img id="m-lb-i" alt=""></div><div class="m-lb-bot"><button type="button" data-p aria-label="Previous photo">' + ic('left') + '</button><div><b id="m-lb-k"></b><span id="m-lb-w"></span><a id="m-lb-o" target="_blank" rel="noopener">Open original</a></div><button type="button" data-n aria-label="Next photo">' + ic('right') + '</button></div>';
+      document.body.appendChild(lb);
+      var sx = null;
+      lb.addEventListener('touchstart', function (e) { sx = e.touches.length === 1 ? e.touches[0].clientX : null; }, { passive: true });
+      lb.addEventListener('touchend', function (e) { if (sx == null) return; var dx = e.changedTouches[0].clientX - sx; sx = null; if (Math.abs(dx) > 60) lb._go(dx < 0 ? 1 : -1); }, { passive: true });
+      lb.addEventListener('click', function (e) { if (e.target.closest('[data-x]')) lb.classList.remove('on'); else if (e.target.closest('[data-n]')) lb._go(1); else if (e.target.closest('[data-p]')) lb._go(-1); });
+    }
+    lb._list = list; lb._n = n;
+    lb._go = function (d) { lb._n = (lb._n + d + lb._list.length) % lb._list.length; show(); };
+    function show() {
+      var a = lb._list[lb._n], img = $('#m-lb-i', lb); img.style.opacity = '.25'; img.onload = function () { img.style.opacity = '1'; }; img.src = a.url;
+      $('#m-lb-n', lb).textContent = (lb._n + 1) + ' of ' + lb._list.length; $('#m-lb-k', lb).textContent = a.label || 'Photo';
+      $('#m-lb-w', lb).textContent = a.who || ''; $('#m-lb-o', lb).href = a.url;
+    }
+    show(); lb.classList.add('on');
+  }
+  // The job sheet already lists the photos; on a phone, tapping one now opens the viewer instead of a new browser tab
+  function addExtras(frag, data) {
+    var chg = frag.querySelector('.m-chg'), v = visitHtml(data);
+    if (chg && v) {
+      var box = document.createElement('div'); box.className = 'm-extra'; box.innerHTML = v;
+      chg.parentNode.insertBefore(box, chg.nextSibling);
+    }
+    var grid = frag.querySelector('.jd-photos-grid');
+    if (grid) grid.addEventListener('click', function (e) {
+      var tile = e.target.closest('.jd-photo'); if (!tile || !$('img', tile)) return;
+      var tiles = $$('.jd-photo', grid).filter(function (t) { return $('img', t); }), n = tiles.indexOf(tile); if (n < 0) return;
+      e.stopPropagation(); e.preventDefault();
+      lightbox(tiles.map(function (t) { var im = $('img', t), lab = $('.jd-photo-label', t); return { url: im.src, label: im.alt || 'Photo', who: lab ? lab.textContent.split(' \u00b7 ').slice(1).join(' \u00b7 ') : '' }; }), n);
+    }, true);
   }
 
   // ── Bottom bar, + button, menu ──────────────────────────────────────────────
@@ -1298,6 +1593,7 @@
     installCalendars();
     installSwipe();
     installPace();
+    installMoney();
     installResume();
     setInterval(chaseTick, 2000);
     setInterval(update, 500);
