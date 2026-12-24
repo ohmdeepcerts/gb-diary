@@ -7240,6 +7240,7 @@ let _invChaseFilter = '';
 let _invTotals      = null;
 let _invItems       = [];
 let _invAllItems    = [];
+let _invFiltered    = [];      // every loaded invoice that passes the filters on screen (the pages and the CSV come from this)
 let _invTotal       = 0;
 let _invViewTotal   = 0;
 let _invCapHit      = false;   // true when the list is only partial (a safety limit was reached or a page would not load), see _invPartialNote
@@ -7670,14 +7671,9 @@ async function _loadInvoices(resetPage = false) {
                   : prog.failed ? 'some invoices did not load, press Refresh' : '';
   _invTotals    = totals;
   _invAllItems  = _invSortItems(allItems);
-  _invTotal     = _invAllItems.length;
-  _invViewTotal = _invAllItems.reduce((s, i) => s + (i.total || 0), 0);
 
-  // Paginate from the full sorted list
-  const start = (_invPage - 1) * _invPageSize;
-  _invItems = _invAllItems.slice(start, start + _invPageSize);
-
-  // Render immediately — descriptions fill in the background
+  // Render immediately — descriptions fill in the background. The render applies the on-screen filters to the whole list and
+  // takes the current page from the result (_invFiltered / _invItems).
   _renderInvoicePage();
 
   // Fetch line-item descriptions and live contact data in background (non-blocking)
@@ -7745,7 +7741,47 @@ function _applyInvContact(invId, c) {
     (phone ? `<a href="tel:${esc(phone)}" onclick="event.stopPropagation()" style="font-size:10px;color:var(--accent);text-decoration:none;white-space:nowrap">📞 ${esc(phone)}</a>` : '');
 }
 
+// The filters that work on the loaded list (age chip, amount, due dates, chase, owner). They apply to EVERY loaded invoice, not just
+// the page on screen: the pages, the counts and the CSV all come from the result (_invFiltered).
+function _invMakeFilter() {
+  const amtMin = _invAmtMin ? parseFloat(_invAmtMin) : null;
+  const amtMax = _invAmtMax ? parseFloat(_invAmtMax) : null;
+  const dfrom  = _invDateFrom ? new Date(_invDateFrom) : null;
+  const dto    = _invDateTo   ? new Date(_invDateTo + 'T23:59:59') : null;
+  const chase  = _invChaseFilter, owner = _invOwnerFilter, now = Date.now();
+  return inv => {
+    if (!_invAgingFilter(inv)) return false;
+    const bal = inv.balance ?? ((inv.total||0) - (inv.paidAmount||0));
+    const amt = bal <= 0 ? (inv.total||0) : bal;
+    if (amtMin !== null && amt < amtMin) return false;
+    if (amtMax !== null && amt > amtMax) return false;
+    if (dfrom && inv.dueAt && new Date(inv.dueAt) < dfrom) return false;
+    if (dto   && inv.dueAt && new Date(inv.dueAt) > dto)   return false;
+    if (chase === 'not-wa'    && _invWaLog[inv.id])    return false;
+    if (chase === 'not-email' && (_invEmailLog[inv.id] || _invEmailSeen[inv.id])) return false;
+    if (chase === 'not-both'  && (_invWaLog[inv.id] || _invEmailLog[inv.id] || _invEmailSeen[inv.id])) return false;
+    if (chase === 'wa-7d+') {
+      const wa = _invWaLog[inv.id];
+      if (wa && (now - new Date(wa.time).getTime()) < 7 * 86400000) return false;
+    }
+    if (owner === 'unassigned' && _invOwnerMap[inv.id]) return false;
+    if (owner && owner !== 'unassigned' && _invOwnerMap[inv.id] !== owner) return false;
+    return true;
+  };
+}
+function _invApplyClientFilters() {
+  _invFiltered  = _invAllItems.filter(_invMakeFilter());
+  _invTotal     = _invFiltered.length;
+  _invViewTotal = _invFiltered.reduce((s, i) => s + (i.total || 0), 0);
+  const pages = Math.max(1, Math.ceil(_invFiltered.length / _invPageSize));
+  if (_invPage > pages) _invPage = pages;
+  if (_invPage < 1) _invPage = 1;
+  const start = (_invPage - 1) * _invPageSize;
+  _invItems = _invFiltered.slice(start, start + _invPageSize);
+}
+
 function _renderInvoicePage() {
+  _invApplyClientFilters();
   const topEl  = document.getElementById('inv-top');
   const bodyEl = document.getElementById('inv-body');
   if (topEl)  topEl.innerHTML  = _buildInvTopHTML();
@@ -7869,30 +7905,9 @@ function _buildInvTopHTML() {
 }
 
 function _buildInvBodyHTML() {
-  const amtMin = _invAmtMin ? parseFloat(_invAmtMin) : null;
-  const amtMax = _invAmtMax ? parseFloat(_invAmtMax) : null;
-  const dfrom  = _invDateFrom ? new Date(_invDateFrom) : null;
-  const dto    = _invDateTo   ? new Date(_invDateTo + 'T23:59:59') : null;
-  const items = _invItems.filter(inv => {
-    if (!_invAgingFilter(inv)) return false;
-    const bal = inv.balance ?? ((inv.total||0) - (inv.paidAmount||0));
-    const amt = bal <= 0 ? (inv.total||0) : bal;
-    if (amtMin !== null && amt < amtMin) return false;
-    if (amtMax !== null && amt > amtMax) return false;
-    if (dfrom && inv.dueAt && new Date(inv.dueAt) < dfrom) return false;
-    if (dto   && inv.dueAt && new Date(inv.dueAt) > dto)   return false;
-    if (_invChaseFilter === 'not-wa'    && _invWaLog[inv.id])    return false;
-    if (_invChaseFilter === 'not-email' && (_invEmailLog[inv.id] || _invEmailSeen[inv.id])) return false;
-    if (_invChaseFilter === 'not-both'  && (_invWaLog[inv.id] || _invEmailLog[inv.id] || _invEmailSeen[inv.id])) return false;
-    if (_invChaseFilter === 'wa-7d+') {
-      const wa = _invWaLog[inv.id];
-      if (wa && (Date.now() - new Date(wa.time).getTime()) < 7 * 86400000) return false;
-    }
-    if (_invOwnerFilter === 'unassigned' && _invOwnerMap[inv.id]) return false;
-    if (_invOwnerFilter && _invOwnerFilter !== 'unassigned' && _invOwnerMap[inv.id] !== _invOwnerFilter) return false;
-    return true;
-  });
-  const totalPages = Math.max(1, Math.ceil(_invAllItems.length / _invPageSize));
+  // _invItems is this page of the filtered list (see _invApplyClientFilters)
+  const items = _invItems;
+  const totalPages = Math.max(1, Math.ceil(_invFiltered.length / _invPageSize));
 
   if (!items.length) {
     return `<div style="padding:40px;text-align:center;color:var(--muted);font-size:13px">No invoices found</div>`;
@@ -8092,21 +8107,27 @@ function _wireInvControls() {
   document.querySelectorAll('[data-agechip]').forEach(btn => {
     btn.addEventListener('click', () => {
       _invAgingChip = btn.dataset.agechip;
+      _invPage = 1;   // a different filter makes a different list: start at its first page
       _renderInvoicePage();
+      _loadInvDescriptions(_invItems); _loadInvContacts(_invItems);
     });
   });
 
   document.querySelectorAll('[data-chasefil]').forEach(btn => {
     btn.addEventListener('click', () => {
       _invChaseFilter = btn.dataset.chasefil;
+      _invPage = 1;
       _renderInvoicePage();
+      _loadInvDescriptions(_invItems); _loadInvContacts(_invItems);
     });
   });
 
   document.querySelectorAll('[data-ownerfil]').forEach(btn => {
     btn.addEventListener('click', () => {
       _invOwnerFilter = btn.dataset.ownerfil;
+      _invPage = 1;
       _renderInvoicePage();
+      _loadInvDescriptions(_invItems); _loadInvContacts(_invItems);
     });
   });
 
@@ -8670,15 +8691,16 @@ function _wireInvControls() {
   let _invAmtTimer;
   const amtMinEl = document.getElementById('inv-amt-min');
   const amtMaxEl = document.getElementById('inv-amt-max');
+  const redrawAfterAmount = () => { _invPage = 1; _renderInvoicePage(); _loadInvDescriptions(_invItems); _loadInvContacts(_invItems); };
   if (amtMinEl) amtMinEl.addEventListener('input', () => {
     _invAmtMin = amtMinEl.value;
     clearTimeout(_invAmtTimer);
-    _invAmtTimer = setTimeout(() => _renderInvoicePage(), 350);
+    _invAmtTimer = setTimeout(redrawAfterAmount, 350);
   });
   if (amtMaxEl) amtMaxEl.addEventListener('input', () => {
     _invAmtMax = amtMaxEl.value;
     clearTimeout(_invAmtTimer);
-    _invAmtTimer = setTimeout(() => _renderInvoicePage(), 350);
+    _invAmtTimer = setTimeout(redrawAfterAmount, 350);
   });
 
   // Clear all extra filters
@@ -8695,22 +8717,19 @@ function _wireInvControls() {
     await _invDownloadStatement(e.currentTarget);
   });
 
+  // paging works on the filtered list; the render takes the page from it
   document.getElementById('inv-prev-page')?.addEventListener('click', () => {
     if (_invPage > 1) {
       _invPage--;
-      const start = (_invPage - 1) * _invPageSize;
-      _invItems = _invAllItems.slice(start, start + _invPageSize);
       _renderInvoicePage();
       _loadInvDescriptions(_invItems);
       _loadInvContacts(_invItems);
     }
   });
   document.getElementById('inv-next-page')?.addEventListener('click', () => {
-    const totalPages = Math.ceil(_invAllItems.length / _invPageSize);
+    const totalPages = Math.ceil(_invFiltered.length / _invPageSize);
     if (_invPage < totalPages) {
       _invPage++;
-      const start = (_invPage - 1) * _invPageSize;
-      _invItems = _invAllItems.slice(start, start + _invPageSize);
       _renderInvoicePage();
       _loadInvDescriptions(_invItems);
       _loadInvContacts(_invItems);
@@ -8719,7 +8738,6 @@ function _wireInvControls() {
   document.getElementById('inv-size-sel')?.addEventListener('change', e => {
     _invPageSize = parseInt(e.target.value, 10);
     _invPage = 1;
-    _invItems = _invAllItems.slice(0, _invPageSize);
     _renderInvoicePage();
     _loadInvDescriptions(_invItems);
     _loadInvContacts(_invItems);
@@ -8960,22 +8978,36 @@ async function _showConsolidatedChaseModal(mainInv, siblings, triggerBtn) {
   });
 }
 
-function _invExportCSV() {
-  const amtMin = _invAmtMin ? parseFloat(_invAmtMin) : null;
-  const amtMax = _invAmtMax ? parseFloat(_invAmtMax) : null;
-  const dfrom  = _invDateFrom ? new Date(_invDateFrom) : null;
-  const dto    = _invDateTo   ? new Date(_invDateTo + 'T23:59:59') : null;
+// The work-to-do text of an invoice comes from its line items, which the list does not carry: fetch it (once) for the CSV.
+async function _invEnsureDesc(inv) {
+  if (_invDescCache[inv.id] !== undefined) return;
+  try {
+    const detail = await trpcQuery('invoices.get', { invoiceId: inv.id });
+    const lineItems = detail?.items || [];
+    const desc = lineItems.map(li => li.description).filter(Boolean).join(' • ');
+    _invDescCache[inv.id] = { desc: desc || inv.notes || '', lineItems, payments: detail?.payments || [] };
+  } catch (e) { /* not cached: the CSV falls back to the invoice notes */ }
+}
 
-  const rows = _invItems.filter(inv => {
-    if (!_invAgingFilter(inv)) return false;
-    const bal = inv.balance ?? ((inv.total||0) - (inv.paidAmount||0));
-    const amt = bal <= 0 ? (inv.total||0) : bal;
-    if (amtMin !== null && amt < amtMin) return false;
-    if (amtMax !== null && amt > amtMax) return false;
-    if (dfrom && inv.dueAt && new Date(inv.dueAt) < dfrom) return false;
-    if (dto   && inv.dueAt && new Date(inv.dueAt) > dto)   return false;
-    return true;
-  });
+// Exports EVERY invoice that passes the filters on screen (the whole filtered list, not just the page being looked at).
+async function _invExportCSV() {
+  const btn  = document.getElementById('inv-csv-btn');
+  if (btn && btn.dataset.busy) return;
+  const view = _invView;
+  const rows = _invAllItems.filter(_invMakeFilter());   // same order as the list (the chosen sort)
+  if (!rows.length) { _invToast('No invoices match the current filters.'); return; }
+
+  const need = rows.filter(inv => _invDescCache[inv.id] === undefined);
+  if (need.length) {
+    const label = btn ? btn.textContent : '';
+    if (btn) { btn.dataset.busy = '1'; btn.disabled = true; }
+    let done = 0, next = 0;
+    const tick = () => { if (btn) btn.textContent = `Preparing ${done} of ${need.length}…`; };
+    tick();
+    const worker = async () => { while (next < need.length) { await _invEnsureDesc(need[next++]); done++; tick(); } };
+    try { await Promise.all(Array.from({ length: Math.min(6, need.length) }, worker)); }
+    finally { if (btn) { btn.textContent = label; btn.disabled = false; delete btn.dataset.busy; } }
+  }
 
   const headers = ['Invoice #','Job #','Contact','Phone','Email','Contact Type','Site Address','Description','Issued','Due Date','Total','Paid','Balance','Status'];
   const csvRows = [headers, ...rows.map(inv => {
@@ -8998,7 +9030,7 @@ function _invExportCSV() {
   const url  = URL.createObjectURL(blob);
   const a    = document.createElement('a');
   a.href = url;
-  a.download = `invoices-${_invView}-${new Date().toISOString().slice(0,10)}.csv`;
+  a.download = `invoices-${view}-${new Date().toISOString().slice(0,10)}.csv`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
@@ -9036,20 +9068,7 @@ async function _invDownloadStatement(stmtBtn) {
       return got;
     });
     if (_invContactTypes().length > 1) allItems = _invSortItems(allItems);   // several types come back one type after another: put them in the chosen order
-    const amtMin = _invAmtMin ? parseFloat(_invAmtMin) : null;
-    const amtMax = _invAmtMax ? parseFloat(_invAmtMax) : null;
-    const dfrom  = _invDateFrom ? new Date(_invDateFrom) : null;
-    const dto    = _invDateTo   ? new Date(_invDateTo + 'T23:59:59') : null;
-    allItems = allItems.filter(inv => {
-      if (!_invAgingFilter(inv)) return false;
-      const bal = inv.balance ?? ((inv.total||0) - (inv.paidAmount||0));
-      const amt = bal <= 0 ? (inv.total||0) : bal;
-      if (amtMin !== null && amt < amtMin) return false;
-      if (amtMax !== null && amt > amtMax) return false;
-      if (dfrom && inv.dueAt && new Date(inv.dueAt) < dfrom) return false;
-      if (dto   && inv.dueAt && new Date(inv.dueAt) > dto)   return false;
-      return true;
-    });
+    allItems = allItems.filter(_invMakeFilter());   // the same filters as the list on screen (age, amount, dates, chase, owner)
 
     if (!allItems.length) { alert('No invoices match the current filters.'); return; }
 
