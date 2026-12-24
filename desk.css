@@ -15,12 +15,12 @@
   #view-invoices.d-mon #inv-top { padding: 0 22px 4px; background: var(--bg); border-bottom: 1px solid var(--border); }
   #view-invoices.d-mon #inv-top .inv-cards { display: none; }
   #view-invoices.d-mon .inv-tabs { gap: 6px; padding: 12px 0 8px; border-bottom: 0; }
-  #view-invoices.d-mon .inv-tab { border: 1px solid var(--border); border-radius: 999px; background: var(--bg2); color: var(--text2); padding: 7px 17px; font-size: 13px; font-weight: 700; }
+  #view-invoices.d-mon .inv-tab { border: 1px solid var(--border); border-radius: 999px; background: var(--bg2); color: var(--text2); padding: 7px 14px; font-size: 13px; font-weight: 700; }
   #view-invoices.d-mon .inv-tab:hover:not(.active) { border-color: var(--text3); color: var(--text); }
   #view-invoices.d-mon .inv-tab.active { background: var(--text); border-color: var(--text); color: var(--bg); }
   #view-invoices.d-mon .inv-aging-row { padding: 2px 0 7px; gap: 6px; }
-  #view-invoices.d-mon .inv-aging-lbl { min-width: 54px; margin-right: 0; font-size: 11px; font-weight: 800; letter-spacing: .5px; text-transform: uppercase; color: var(--text2); }
-  #view-invoices.d-mon .inv-chip { padding: 4px 13px; border-radius: 999px; font-size: 12px; font-weight: 700; background: var(--bg2); color: var(--text2); }
+  #view-invoices.d-mon .inv-aging-lbl { min-width: 0; margin-right: 0; font-size: 11px; font-weight: 800; letter-spacing: .5px; text-transform: uppercase; color: var(--text2); }
+  #view-invoices.d-mon .inv-chip { padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; background: var(--bg2); color: var(--text2); }
   #view-invoices.d-mon .inv-chip:hover { border-color: var(--text3); color: var(--text); }
   #view-invoices.d-mon .inv-chip.active { background: var(--text); border-color: var(--text); color: var(--bg); }
   #view-invoices.d-mon .inv-filter-bar { gap: 8px; padding: 0 0 8px; }
@@ -45,10 +45,14 @@
     #view-invoices.d-mon #inv-top:has(> .inv-aging-row ~ .inv-aging-row) #d-acts { order: 8; }
   }
 
-  /* the Card view / Table view switch: same size as the CSV button next to it in the table, bigger in the card view */
-  #view-invoices .d-lay { padding: 5px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 11px; font-weight: 600; cursor: pointer; white-space: nowrap; }
-  #view-invoices.d-mon .d-lay { min-height: 36px; padding: 0 15px; border-radius: 10px; background: var(--bg2); font-size: 13px; font-weight: 700; }
-  #view-invoices.d-mon .d-lay:hover { border-color: var(--text3); }
+  /* the Cards | Rows | Table switch: small like the CSV button beside it on the original table, bigger on the new look */
+  #view-invoices .d-seg { display: inline-flex; align-items: stretch; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: var(--surface); flex-shrink: 0; }
+  #view-invoices .d-seg button { padding: 5px 10px; border: 0; border-left: 1px solid var(--border); background: transparent; color: var(--text2); font-size: 11px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+  #view-invoices .d-seg button:first-child { border-left: 0; }
+  #view-invoices .d-seg button:hover:not(.on) { color: var(--text); background: var(--bg3); }
+  #view-invoices .d-seg button.on { background: var(--text); color: var(--bg); cursor: default; }
+  #view-invoices.d-mon .d-seg { border-radius: 10px; background: var(--bg2); }
+  #view-invoices.d-mon .d-seg button { min-height: 34px; padding: 0 12px; font-size: 13px; font-weight: 700; }
 
   /* ── The scrolling part ── */
   #view-invoices.d-mon #inv-body { display: flex; flex-direction: column; gap: 16px; padding: 18px 22px 30px !important; }   /* !important: the page sets its own padding inline */
@@ -170,6 +174,81 @@
   .m-empty-i { grid-column: 1 / -1; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 46px 20px; text-align: center; color: var(--text2); }
   .m-empty-i .m-ic { width: 34px; height: 34px; color: #22c55e; }
   .m-empty-i b { font-size: 17px; color: var(--text); }
+
+  /* ── Rows: one invoice per line (same data, same buttons, same side panel as the cards) ── */
+  #m-ml.d-rowlist { display: flex; flex-direction: column; gap: 6px; --rc: 26px 104px minmax(190px, 1.25fr) minmax(170px, 1.4fr) 104px minmax(140px, .85fr) 112px 100px 176px; }
+  #m-ml.d-rowlist .d-lh { padding: 0 4px 2px; }
+  .d-sumtog { margin-left: auto; min-height: 28px; padding: 0 13px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg2); color: var(--text2); font-size: 12px; font-weight: 700; cursor: pointer; }
+  .d-sumtog:hover { border-color: var(--text3); color: var(--text); }
+  .d-rh { position: sticky; top: 0; z-index: 4; display: grid; grid-template-columns: var(--rc); column-gap: 12px; align-items: center; padding: 8px 15px 8px 19px; border-radius: 12px; background: var(--bg3); border: 1px solid var(--border); font-size: 11px; font-weight: 800; letter-spacing: .5px; text-transform: uppercase; color: var(--text2); }
+  .d-rh > span { min-width: 0; display: flex; align-items: center; gap: 4px; }
+  .d-rh .h-amt { justify-content: flex-end; }
+  .d-rh button { padding: 3px 8px; margin-left: -8px; border: 0; border-radius: 8px; background: transparent; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; }
+  .d-rh .h-amt button { margin: 0 -8px 0 0; }
+  .d-rh button:hover { background: var(--bg4); color: var(--text); }
+  .d-rh button.on { color: var(--text); }
+  .d-rh .d-all { display: flex; }
+  .m-ic-card.d-row { display: grid; grid-template-columns: var(--rc); column-gap: 12px; align-items: center; padding: 9px 15px 9px 19px; min-height: 60px; border-radius: 14px; box-shadow: none; animation-duration: .25s; animation-delay: calc(var(--n) * 18ms); }
+  .m-ic-card.d-row::before { width: 4px; }
+  .m-ic-card.d-row:hover { transform: none; background: var(--bg3); box-shadow: none; }
+  .d-row > * { min-width: 0; }
+  .d-row .d-sel { position: static; }
+  .d-row .r-no { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--text2); }
+  .d-row .r-no b { font-size: 13px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .d-row .r-who { gap: 10px; min-width: 0; }
+  .d-row .r-who .m-av { width: 34px; height: 34px; border-radius: 11px; font-size: 13px; }
+  .d-row .m-ic-who b { font-size: 14px; }
+  .d-row .m-ic-who span { margin-top: 1px; font-size: 12px; }
+  .d-row .r-desc { margin: 0; font-size: 12.5px; line-height: 1.4; -webkit-line-clamp: 2; }
+  .d-row .r-desc:empty { display: block; }
+  .d-row .r-dates { display: flex; flex-direction: column; gap: 1px; font-size: 12px; font-weight: 600; color: var(--text2); white-space: nowrap; }
+  .d-row .r-dates span:first-child { color: var(--text); font-weight: 700; }
+  .d-row .r-tel { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; }
+  .d-row .r-tel .d-pw { display: block; max-width: 100%; }
+  .d-row .r-tel .d-ph { display: block; min-height: 0; padding: 0; background: none; font-size: 12px; line-height: 1.35; white-space: normal; overflow-wrap: anywhere; }
+  .d-row .r-tel .d-ph .m-ic { display: none; }
+  .d-row .r-tel .m-ic-st { margin: 0; gap: 4px; }
+  .d-row .r-tel .m-ic-st span { min-height: 20px; padding: 0 7px; font-size: 11px; }
+  .d-row .r-st { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+  .d-row .r-st .own { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 700; color: var(--text2); }
+  .d-row .r-st .own .m-ic { width: 12px; height: 12px; }
+  .d-row .r-amt { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; text-align: right; }
+  .d-row .r-amt b { font-size: 16px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .d-row .r-amt small { font-size: 11px; color: var(--text2); white-space: nowrap; }
+  .m-ic-card.d-row .m-ic-acts { display: flex; justify-content: flex-end; gap: 4px; margin: 0; padding: 0; }
+  .m-ic-card.d-row .m-ic-acts button { width: 32px; height: 32px; min-height: 0; border-radius: 10px; }
+  .m-ic-card.d-row .m-ic-acts button .m-ic { width: 17px; height: 17px; }
+  @media (max-width: 1299px) {                /* not enough room for the work column: it moves into the side panel only */
+    #m-ml.d-rowlist { --rc: 26px 104px minmax(220px, 1.4fr) 104px minmax(150px, .9fr) 112px 100px 176px; }
+    .d-row .r-desc, .d-rh .h-desc { display: none !important; }
+  }
+  @media (max-width: 1149px) {                /* smaller still: the phone column goes too (it is on the side panel) */
+    #m-ml.d-rowlist { --rc: 26px 104px minmax(200px, 1.4fr) 104px 112px 100px 176px; }
+    .d-row .r-tel, .d-rh .h-tel { display: none !important; }
+  }
+
+  /* Rows: the summary (owed, ageing bar, summary line, biggest balances) shrinks to a slim band so the rows get the screen */
+  #view-invoices.d-rows #m-money { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  #view-invoices.d-rows #m-money > .m-hero, #view-invoices.d-rows #m-money > .m-sum, #view-invoices.d-rows #m-money > .m-sec, #view-invoices.d-rows #m-money > .m-deb, #view-invoices.d-rows #m-money > .m-act { grid-column: 1; grid-row: auto; }
+  #view-invoices.d-rows #m-money > .m-hero { display: grid; grid-template-columns: auto auto minmax(280px, 1fr); column-gap: 24px; align-items: center; border-radius: 18px; padding: 12px 20px; }
+  #view-invoices.d-rows .m-hero-k { grid-column: 1; grid-row: 1; }
+  #view-invoices.d-rows .m-hero-amt { grid-column: 1; grid-row: 2; font-size: 30px; margin: 0; }
+  #view-invoices.d-rows .m-hero-chips { grid-column: 2; grid-row: 1 / span 2; flex-direction: column; flex-wrap: nowrap; gap: 6px; }
+  #view-invoices.d-rows .m-hero-chips button { min-height: 30px; padding: 0 13px; font-size: 13px; }
+  #view-invoices.d-rows .m-age { grid-column: 3; grid-row: 1 / span 2; margin: 0; padding: 0 0 0 24px; border-top: 0; border-left: 1px solid rgba(255,255,255,.14); }
+  #view-invoices.d-rows .m-age-bar { height: 16px; margin: 6px 0 4px; }
+  #view-invoices.d-rows .m-age-leg { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+  #view-invoices.d-rows .m-age-leg button { min-height: 28px; }
+  #view-invoices.d-rows #m-money > .m-sum { padding: 9px 14px; border-radius: 14px; }
+  #view-invoices.d-rows .m-sum p { font-size: 13px; line-height: 1.45; }
+  #view-invoices.d-rows #m-money > .m-sec { display: none; }
+  #view-invoices.d-rows #m-money > .m-deb { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; }
+  #view-invoices.d-rows .m-deb-c { flex: 0 0 auto; display: flex; align-items: center; gap: 9px; padding: 6px 14px 6px 7px; border-radius: 999px; }
+  #view-invoices.d-rows .m-deb-c .m-av { width: 28px; height: 28px; border-radius: 10px; font-size: 11px; }
+  #view-invoices.d-rows .m-deb-c b { font-size: 14px; }
+  #view-invoices.d-rows .m-deb-c .n { max-width: 160px; font-size: 12px; }
+  #view-invoices.d-rows .m-deb-c em { display: none; }
+  #view-invoices.d-rows.d-nosum #m-money { display: none; }
 
   /* ── The side panel (one invoice in full, PDFs, owner) ── */
   #m-ds.on { display: flex; }

@@ -1,14 +1,15 @@
 /* GB Diary - phone layout behaviour (bottom bar, + button, menu, "are you sure" box, By engineer screen).
    Loaded after app.js. On a computer-sized screen it stays switched off, except the Invoices screen, which wears the same
-   cards on a computer (desk.css) unless "Table view" is chosen. */
+   cards on a computer (desk.css), or compact rows, unless the original table is chosen. */
 (function () {
   'use strict';
   var MQ = window.matchMedia('(max-width: 700px), (max-height: 500px) and (pointer: coarse)');
   function isPhone() { return MQ.matches; }
   window.mIsPhone = isPhone;
-  // Computer screens: the Invoices list wears the same cards as the phone (default) or stays as the original table
-  function deskLayout() { try { return localStorage.getItem('gb_inv_layout') === 'table' ? 'table' : 'cards'; } catch (e) { return 'cards'; } }
-  function deskOn() { return !isPhone() && deskLayout() === 'cards'; }
+  // Computer screens: the Invoices list wears the same cards as the phone (default), compact rows, or stays as the original table
+  function deskLayout() { try { var v = localStorage.getItem('gb_inv_layout'); return v === 'table' || v === 'rows' ? v : 'cards'; } catch (e) { return 'cards'; } }
+  function deskOn() { return !isPhone() && deskLayout() !== 'table'; }          // cards or rows (the new look)
+  function deskRows() { return !isPhone() && deskLayout() === 'rows'; }
   function $(s, r) { return (r || document).querySelector(s); }
   function $$(s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -1245,7 +1246,8 @@
   var CHASE_LBL = { '': 'All', 'not-wa': 'Not WhatsApp\u2019d', 'not-email': 'Not emailed', 'not-both': 'Not contacted', 'wa-7d+': 'WhatsApp 7d+ ago' };
   function paintMoney() {
     var view = $('#view-invoices.active'), body = $('#inv-body'), desk = deskOn();
-    if (view && body && !isPhone()) { $$('#m-money, #m-ml', body).forEach(function (n) { n.remove(); }); view.classList.remove('m-mon', 'd-mon'); }   // Table view: put the original back
+    if (view && body && !isPhone()) { $$('#m-money, #m-ml', body).forEach(function (n) { n.remove(); }); view.classList.remove('m-mon', 'd-mon', 'd-rows', 'd-nosum'); }   // Table view: put the original back
+    if (view && isPhone()) view.classList.remove('d-mon', 'd-rows', 'd-nosum');   // a window dragged from computer to phone width drops the computer classes
     if (!view || !body || !(isPhone() || desk) || typeof _invAllItems === 'undefined') return;
     $$('#m-money, #m-ml', body).forEach(function (n) { n.remove(); });
     view.classList.remove('m-mon');
@@ -1290,10 +1292,13 @@
       (deb.length ? '<div class="m-sec">Biggest balances</div><div class="m-deb">' + deb.map(function (g) { return '<button type="button" class="m-deb-c" data-q="' + esc(g.nm) + '"><span class="m-av" style="--h:' + hueOf(g.nm) + '">' + esc(initialsOf(g.nm)) + '</span><b>' + money(g.v).replace('.00', '') + '</b><span class="n">' + esc(g.nm) + '</span><em>' + g.n + (g.n === 1 ? ' invoice' : ' invoices') + '</em></button>'; }).join('') + '</div>' : '') +
       (fl ? '<div class="m-fl"><span class="m-fl-l">Chasing</span>' + fl + '</div>' : '') + (act.length ? '<div class="m-act">' + act.join('') + '</div>' : '');
     var list = document.createElement('div'); list.id = 'm-ml';
-    var cards = rows.map(function (r, n) { var inv = all.filter(function (i) { return i.id === r.dataset.invid; })[0]; return inv ? cardHtml(inv, r, n) : ''; }).join('');
-    list.innerHTML = (desk ? deskHead(rows) : '') + (cards || '<div class="m-empty-i">' + ic('check') + '<b>Nothing here</b><span>No invoices match these filters.</span></div>');
+    var asRows = deskRows();
+    var cards = rows.map(function (r, n) { var inv = all.filter(function (i) { return i.id === r.dataset.invid; })[0]; return inv ? (asRows ? rowHtml(inv, r, n) : cardHtml(inv, r, n)) : ''; }).join('');
+    list.innerHTML = (desk ? (asRows ? deskHeadRows(rows) : deskHead(rows)) : '') + (cards || '<div class="m-empty-i">' + ic('check') + '<b>Nothing here</b><span>No invoices match these filters.</span></div>');
+    if (asRows) list.className = 'd-rowlist';
     var first = body.firstChild; body.insertBefore(money_, first); body.insertBefore(list, first);
     view.classList.add('m-mon'); if (desk) view.classList.add('d-mon');
+    if (asRows) { view.classList.add('d-rows'); if (deskSummaryOff()) view.classList.add('d-nosum'); }
     // going to another page of invoices starts at the first card, not wherever the last page was scrolled to
     var pg = safe(function () { return _invPage; }, 1);
     if (lastPage != null && pg !== lastPage) body.scrollTop = Math.max(0, list.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop - 8);
@@ -1332,6 +1337,11 @@
         });
         return;
       }
+      if (desk && (g = e.target.closest('[data-dsum]'))) {          // rows: hide / show the summary block above the list
+        var off = !deskSummaryOff(); try { localStorage.setItem('gb_inv_sum', off ? 'off' : 'on'); } catch (x) {}
+        view.classList.toggle('d-nosum', off); g.textContent = off ? 'Show summary' : 'Hide summary';
+        return;
+      }
       if (desk && e.target.closest('.d-sel, a')) return;
       var card = e.target.closest('.m-ic-card'); if (!card) return;
       var id = card.dataset.id, row = $('tr.inv-row[data-invid="' + id + '"]', body), inv = _invAllItems.filter(function (i) { return i.id === id; })[0], b = e.target.closest('[data-a]');
@@ -1354,6 +1364,44 @@
     return '<div class="d-lh"><label class="d-all"><input type="checkbox" id="d-selall"' + (all ? ' checked' : '') + '> Select all</label>' +
       '<span class="d-cnt">' + rows.length + ' shown \u00b7 ' + safe(function () { return _invTotal; }, rows.length) + ' in this view \u00b7 total ' + money(safe(function () { return _invViewTotal; }, 0)) + '</span>' +
       '<span class="d-sort"><em>Sort</em>' + cols.map(function (c) { var on = by === c[0]; return '<button type="button" data-dsort="' + c[0] + '" class="' + (on ? 'on' : '') + '">' + c[1] + (on ? (dir === 'asc' ? ' \u2191' : ' \u2193') : '') + '</button>'; }).join('') + '</span></div>';
+  }
+  // Computer only, Rows layout: the summary block (owed, ageing bar, biggest balances) can be hidden to fit more rows
+  function deskSummaryOff() { try { return localStorage.getItem('gb_inv_sum') === 'off'; } catch (e) { return false; } }
+  // Computer only, Rows layout: the line above the rows (how many, hide summary) and the column heads (the sortable ones sort like the Sort box)
+  function deskHeadRows(rows) {
+    var by = safe(function () { return _invSortBy; }, 'dueAt'), dir = safe(function () { return _invSortDir; }, 'asc');
+    var all = rows.length && rows.every(function (r) { var c = $('.inv-row-cb', r); return c && c.checked; });
+    var th = function (col, lbl) { var on = by === col; return '<button type="button" data-dsort="' + col + '" class="' + (on ? 'on' : '') + '">' + lbl + (on ? (dir === 'asc' ? ' \u2191' : ' \u2193') : '') + '</button>'; };
+    return '<div class="d-lh"><span class="d-cnt">' + rows.length + ' shown \u00b7 ' + safe(function () { return _invTotal; }, rows.length) + ' in this view \u00b7 total ' + money(safe(function () { return _invViewTotal; }, 0)) + '</span>' +
+      '<button type="button" class="d-sumtog" data-dsum="1">' + (deskSummaryOff() ? 'Show summary' : 'Hide summary') + '</button></div>' +
+      '<div class="d-rh"><label class="d-all" title="Select all"><input type="checkbox" id="d-selall"' + (all ? ' checked' : '') + '></label>' +
+      '<span class="h-no">' + th('invoiceNo', 'Invoice') + '</span><span class="h-who">' + th('contactName', 'Client') + '</span><span class="h-desc">Work</span>' +
+      '<span class="h-dates">' + th('dueAt', 'Due') + th('issuedAt', 'Sent') + '</span><span class="h-tel">Phone</span><span class="h-st">Status</span>' +
+      '<span class="h-amt">' + th('total', 'Amount') + '</span><span class="h-acts"></span></div>';
+  }
+  // Computer only, Rows layout: one invoice on one line. Same hooks as a card (data-id, data-a buttons, data-st, d-desc, d-jd, d-pw) so every
+  // action, the side panel, the tick boxes and the live stamps work unchanged.
+  function rowHtml(i, r, n) {
+    var s = invInfo(i), nm = i.contactName || 'No name', addr = i.siteAddress || i.contactAddress || '', total = Number(i.total || 0), paid = Number(i.paidAmount || 0);
+    var amt = s.k === 'credit' ? total : (s.bal > 0 ? s.bal : total), prog = paid > 0 && s.bal > 0 && total > 0;
+    var canChase = s.open && s.k !== 'draft', owner = _invOwnerMap[i.id];
+    var btn = function (a, icn, lbl, off) { return '<button type="button" data-a="' + a + '" title="' + lbl + '" aria-label="' + lbl + '"' + (off ? ' class="off"' : '') + '>' + ic(icn) + '</button>'; };
+    var acts = '';
+    if (canChase) acts = btn('chase', 'chat', 'Chase on WhatsApp', !$('.inv-wa-btn', r)) + btn('email', 'mail', 'Email', !$('.inv-email-btn', r)) + btn('pdf', 'file', 'PDF') + btn('pay', 'pound', 'Record payment') + btn('owner', 'user', owner ? 'Chasing: ' + owner : 'Who is chasing this?');
+    else if (s.k === 'draft') acts = btn('email', 'mail', 'Send', !$('.inv-email-btn', r)) + btn('pdf', 'file', 'PDF') + btn('job', 'job', 'Open the job', !i.jobId);
+    else acts = btn('pdf', 'file', 'PDF') + btn('job', 'job', 'Open the job', !i.jobId);
+    var tick = '<label class="d-sel" title="Tick to download several PDFs"><input type="checkbox" data-sel="' + esc(i.id) + '"' + ((($('.inv-row-cb', r) || {}).checked) ? ' checked' : '') + '></label>';
+    var jdate = i.jobId ? '<span class="d-jd" data-jd="' + esc(i.jobId) + '">' + ((_invJobDateCache[i.jobId] && _invJobDateCache[i.jobId] !== '\u2014') ? 'Job ' + esc(_invJobDateCache[i.jobId]) : '') + '</span>' : '';
+    return '<div class="m-ic-card d-row k-' + s.k + (s.sev ? ' s' + s.sev : '') + '" data-id="' + esc(i.id) + '" style="--n:' + Math.min(n, 8) + '">' + tick +
+      '<div class="r-no"><b>' + esc(i.invoiceNo || '') + '</b>' + (i.jobNo ? '<span>' + esc(i.jobNo) + '</span>' : '') + '</div>' +
+      '<div class="m-ic-top r-who" role="button" tabindex="0" aria-label="Open ' + esc(i.invoiceNo || 'invoice') + ', ' + esc(nm) + '"><span class="m-av" style="--h:' + hueOf(nm) + '">' + esc(initialsOf(nm)) + '</span>' +
+      '<div class="m-ic-who"><b title="' + esc(nm) + '">' + esc(nm) + '</b><span title="' + esc(addr) + '">' + (addr ? ic('pin') + esc(addr) : '') + '</span></div></div>' +
+      '<div class="d-desc r-desc" data-dd="' + esc(i.id) + '">' + esc((_invDescCache[i.id] && _invDescCache[i.id].desc) || i.notes || '') + '</div>' +
+      '<div class="r-dates">' + (i.dueAt ? '<span>Due ' + dShort(i.dueAt) + '</span>' : '') + jdate + (i.issuedAt ? '<span>Sent ' + dShort(i.issuedAt) + '</span>' : '') + '</div>' +
+      '<div class="r-tel"><span class="d-pw" data-pi="' + esc(i.id) + '">' + deskPhone(i) + '</span><div class="m-ic-st" data-st>' + stampsHtml(i) + '</div></div>' +
+      '<div class="r-st"><span class="m-pill k-' + s.k + (s.sev ? ' s' + s.sev : '') + '">' + esc(s.t) + '</span>' + (owner ? '<span class="own">' + ic('user') + esc(owner) + '</span>' : '') + '</div>' +
+      '<div class="r-amt"><b>' + money(amt) + '</b>' + (prog ? '<small>' + money(paid) + ' paid of ' + money(total) + '</small>' : '') + '</div>' +
+      '<div class="m-ic-acts r-acts">' + acts + '</div></div>';
   }
   // Keeps the card tick boxes (and "Select all") in step with the original tick boxes the bulk bar counts
   function syncSel() {
@@ -1429,13 +1477,18 @@
     var view = $('#view-invoices.active'), bar = $('#inv-top .inv-filter-bar');
     if (!view || !bar || isPhone()) return;
     var old = $('#d-layout', bar); if (old) old.remove();
-    var b = document.createElement('button'); b.type = 'button'; b.id = 'd-layout'; b.className = 'd-lay';
-    b.textContent = deskLayout() === 'cards' ? 'Table view' : 'Card view';
-    b.title = deskLayout() === 'cards' ? 'Show the original table with every column' : 'Show the invoice cards';
-    b.onclick = function () { try { localStorage.setItem('gb_inv_layout', deskLayout() === 'cards' ? 'table' : 'cards'); } catch (e) {} safe(function () { _renderInvoicePage(); }); };
+    var cur = deskLayout(), b = document.createElement('span'); b.id = 'd-layout'; b.className = 'd-seg'; b.setAttribute('role', 'group'); b.setAttribute('aria-label', 'How to show the invoices');
+    [['cards', 'Cards', 'Show the invoices as cards'], ['rows', 'Rows', 'Show the invoices as compact rows, one per line'], ['table', 'Table', 'Show the original table with every column']].forEach(function (o) {
+      var x = document.createElement('button'); x.type = 'button'; x.dataset.lay = o[0]; x.textContent = o[1]; x.title = o[2]; x.setAttribute('aria-pressed', cur === o[0] ? 'true' : 'false'); if (cur === o[0]) x.className = 'on'; b.appendChild(x);
+    });
+    b.onclick = function (e) {
+      var x = e.target.closest('[data-lay]'); if (!x || x.dataset.lay === deskLayout()) return;
+      try { localStorage.setItem('gb_inv_layout', x.dataset.lay); } catch (er) {}
+      safe(function () { _renderInvoicePage(); });
+    };
     var st = $('#inv-stmt-btn', bar); bar.insertBefore(b, st ? st.nextSibling : null);
-    // card view only: CSV, Statement and the switch go into one box so the page can keep them together on one line (Table view stays as it was)
-    if (deskLayout() === 'cards') {
+    // cards and rows: CSV, Statement and the switch go into one box so the page can keep them together on one line (the original table stays as it was)
+    if (cur !== 'table') {
       var csv = $('#inv-csv-btn', bar), w = document.createElement('div'); w.id = 'd-acts';
       bar.insertBefore(w, csv || b);
       [csv, st, b].forEach(function (x) { if (x) w.appendChild(x); });
