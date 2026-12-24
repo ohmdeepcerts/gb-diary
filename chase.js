@@ -10,7 +10,7 @@
 (() => {
 'use strict';
 if (window.__chaseDesk) return;
-window.__chaseDesk = { ver: '20261224a' };
+window.__chaseDesk = { ver: '20261224b' };
 
 /* ---------- small helpers ---------- */
 const $ = (s, r) => (r || document).querySelector(s);
@@ -199,10 +199,10 @@ function applyHistory() {
       else if (e.kind === 'claimpaid') st = { kind: 'claimpaid', t: e.t, by: e.by };
       else if (e.kind === 'resume') st = null;
     });
-    c.state = null; c.broken = null;
+    c.state = null; c.broken = null; c.dueToday = false;
     if (st) {
       if (st.kind === 'promise') {
-        if (st.date >= now) c.state = st;
+        if (st.date >= now) { c.state = st; c.dueToday = startOfDay(st.date) === startOfDay(now); }
         else if (!att.some(e => e.t > st.date)) c.broken = st;      // the date has passed and nobody has chased since
       } else if (st.kind === 'hold') { if (st.date >= now) c.state = st; }
       else if (st.kind === 'claimpaid') { if (now - st.t < 3 * DAY) c.state = st; }
@@ -228,21 +228,22 @@ const matchQ = c => {
 };
 function sortList(list) {
   const how = S.prefs.sort;
-  return list.slice().sort((a, b) => ((b.broken ? 1 : 0) - (a.broken ? 1 : 0)) ||
+  return list.slice().sort((a, b) => ((b.broken ? 1 : 0) - (a.broken ? 1 : 0)) || ((b.dueToday ? 1 : 0) - (a.dueToday ? 1 : 0)) ||
     (how === 'oldest' ? b.late - a.late || b.total - a.total : how === 'name' ? a.name.localeCompare(b.name) : b.total - a.total || b.late - a.late));
 }
 const listFor = tab => S.clients.filter(c => passes(c) && matchQ(c) && (tab === 'all' || c.q === tab));
 
 /* ---------- messages ---------- */
-function buildMsg(c, items, step, links) {
+function buildMsg(c, items, step, links, short) {
   const n = items.length, total = items.reduce((s, i) => s + i.bal, 0), oldest = Math.max(0, ...items.map(i => i.late));
-  const lines = items.map(i => {
+  const cut = short && n > 6 ? 5 : n, rest = n - cut;                 // short version: the five oldest invoices, then how many more and the total
+  const lines = items.slice(0, cut).map(i => {
     let s = '*' + i.no + '* - ' + money(i.bal);
     if (i.addr) s += ' - ' + (i.addr.length > 60 ? i.addr.slice(0, 57) + '...' : i.addr);
     if (i.late > 0) s += ' (' + i.late + ' day' + (i.late === 1 ? '' : 's') + ' overdue)';
     if (links && i.link) s += '\n' + i.link;
     return s;
-  }).join('\n');
+  }).join('\n') + (rest > 0 ? '\n...and ' + rest + ' more overdue invoice' + (rest === 1 ? '' : 's') + ' (we can send the full list)' : '');
   const tot = n > 1 ? ['', '*Total: ' + money(total) + '*'] : [];
   const name = c.name;
   const L = [];
@@ -470,7 +471,7 @@ function stateLine(c) {
   if (c.broken) out.push('<span class="ch-pill red">Promise broken - was due ' + fmtDay(c.broken.date) + '</span>');
   if (c.state) {
     const s = c.state;
-    if (s.kind === 'promise') out.push('<span class="ch-pill blu">Promised for ' + fmtDay(s.date) + '</span>');
+    if (s.kind === 'promise') out.push(c.dueToday ? '<span class="ch-pill org">Promised for TODAY - check the bank first</span>' : '<span class="ch-pill blu">Promised for ' + fmtDay(s.date) + '</span>');
     else if (s.kind === 'hold') out.push('<span class="ch-pill">On hold until ' + fmtDay(s.date) + '</span>');
     else if (s.kind === 'dispute') out.push('<span class="ch-pill org">Disputed</span>');
     else if (s.kind === 'claimpaid') out.push('<span class="ch-pill pur">Says paid - check the bank</span>');
@@ -525,12 +526,33 @@ function paint() {
     Object.keys(hidBy).map(g => esc(grpName(g)) + ' ' + hidBy[g].n + ' - ' + money0(hidBy[g].sum)).join(', ') + ')</span>' +
     Object.keys(hidBy).map(g => '<button data-act="type" data-g="' + g + '">Show ' + esc(grpName(g).toLowerCase()) + '</button>').join('') + '<button data-act="showall">Show everyone</button></div>';
   h += '<div class="ch-tabs">' + tabs.map(t => '<button data-act="tab" data-t="' + t[0] + '" class="' + (S.tab === t[0] ? 'on' : '') + '">' + t[1] + ' (' + (t[0] === 'all' ? base.length : cnt(t[0])) + ')</button>').join('') + '</div>';
-  if (S.tab === 'todo' && list.length) h += '<div class="ch-row"><button class="ch-b red" data-act="mode">Start chase mode - ' + list.length + ' client' + (list.length === 1 ? '' : 's') + ' one after another</button></div>';
+  if (list.length) h += '<div class="ch-row">' + (S.tab === 'todo' ? '<button class="ch-b red" data-act="mode">Start chase mode - ' + list.length + ' client' + (list.length === 1 ? '' : 's') + ' one after another</button>' : '') + '<button class="ch-b" data-act="csv" title="A spreadsheet of the clients shown below">Download this list (CSV)</button></div>';
+  const dueN = base.filter(c => c.dueToday).length;
+  if (S.tab === 'wait' && dueN) h += '<div class="ch-warn"><b>' + dueN + ' promise' + (dueN === 1 ? '' : 's') + ' fall' + (dueN === 1 ? 's' : '') + ' due today.</b> Check the bank first. If the money has not arrived by tonight, the client moves to Broken promises.</div>';
   if (S.tab === 'nocontact') h += '<div class="ch-note">These clients have no phone number (for WhatsApp) and no email on their invoices. Add a number or email in the Directory, then refresh.</div>';
   h += list.length ? list.map(cardHtml).join('') : '<div class="ch-empty">' + (S.tab === 'todo' ? 'Nothing to chase right now with these filters.' : 'Nothing here.') + '</div>';
   h += '<div class="ch-note">' + S.inv.length + ' overdue invoices from ' + S.clients.length + ' clients' + (S.histOK ? ' - chase history read from the portal ' + ago(S.histAt) : '') + '. Messages are never sent by this page: WhatsApp or your mail app opens with the words typed in and you press Send.</div></div>';
   body.innerHTML = h; body.scrollTop = keepScroll; paintQueueNote();
   const st = $('#ch-status'); if (st) st.textContent = cnt('todo') + ' to chase - ' + money0(sum('todo'));
+}
+
+/* ---------- spreadsheet of the list shown ---------- */
+function statusText(c) {
+  if (c.broken) return 'Promise broken (was due ' + dmy(c.broken.date) + ')';
+  if (c.state) { const s = c.state; return s.kind === 'promise' ? 'Promised for ' + dmy(s.date) : s.kind === 'hold' ? 'On hold until ' + dmy(s.date) : s.kind === 'dispute' ? 'Disputed' : 'Says paid - check the bank'; }
+  return c.q === 'nocontact' ? 'No phone or email' : c.q === 'wait' ? 'Waiting (chased lately)' : 'To chase';
+}
+function exportCsv() {
+  const list = sortList(listFor(S.tab)); if (!list.length) return;
+  const q = v => { v = String(v == null ? '' : v); if (/^[=@\t\r]/.test(v) || /^[+\-][^\d\s]/.test(v)) v = "'" + v; return '"' + v.replace(/"/g, '""') + '"'; };
+  const head = ['Client', 'Type', 'Phone', 'Email', 'Owed (GBP)', 'Invoices', 'Oldest days late', 'Status', 'Last chase', 'Last chased by', 'Next chase from', 'Invoice numbers'];
+  const rows = list.map(c => [c.name, grpName(c.grp).replace(/s$/, '').replace('Agencie', 'Agency'), c.phone, c.email, c.total.toFixed(2), c.inv.length, c.late, statusText(c),
+    c.last ? dmy(c.last.t) : '', c.last ? c.last.by : '', c.q === 'wait' && !c.state && c.nextOK > Date.now() ? dmy(c.nextOK) : '', c.inv.map(i => i.no).join(' ')]);
+  const csv = '\ufeff' + [head].concat(rows).map(r => r.map(q).join(',')).join('\r\n');
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  const a = document.createElement('a'); a.href = url; a.download = 'chase-list-' + iso(Date.now()) + '.csv'; a.style.display = 'none'; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  toast('Downloaded ' + list.length + ' client' + (list.length === 1 ? '' : 's') + ' as a spreadsheet.');
 }
 
 /* ---------- page events ---------- */
@@ -542,6 +564,7 @@ function onBodyClick(e) {
   else if (act === 'morefilters') { S.moreF = !S.moreF; paint(); }
   else if (act === 'showall') { GROUPS.forEach(g => { S.prefs.types[g[0]] = 1; }); savePrefs(); paint(); }
   else if (act === 'reload') loadAll(true);
+  else if (act === 'csv') exportCsv();
   else if (act === 'mode') { const ks = sortList(listFor('todo')).map(c => c.key); if (ks.length) { S.mode = { keys: ks, i: 0 }; openSheet(ks[0], 'wa'); } }
   else if (act === 'open') { if (b.disabled) return; const card = b.closest('.ch-card'); if (card) { S.mode = null; openSheet(card.dataset.k, b.dataset.ch); } }
 }
@@ -556,11 +579,11 @@ function onBodyChange(e) {
 const O = () => S.open;
 const clientOf = () => S.open && S.byKey[S.open.key];
 const selItems = () => { const o = S.open, c = clientOf(); return o && c ? c.inv.filter(i => o.sel[i.id]).map(i => Object.assign({}, i, { link: o.links ? (o.linkMap[i.id] || '') : '' })) : []; };
-function regen() { const o = S.open, c = clientOf(); if (!o || !c) return; const it = selItems(); o.text = it.length ? buildMsg(c, it, o.step, o.links) : ''; }
+function regen() { const o = S.open, c = clientOf(); if (!o || !c) return; const it = selItems(); o.text = it.length ? buildMsg(c, it, o.step, o.links, o.short) : ''; }
 
 async function openSheet(key, ch) {
   const c = S.byKey[key]; if (!c) return;
-  S.open = { key, ch: ch || 'wa', step: c.step, sel: {}, links: false, linkMap: {}, text: '', panel: '' };   // links start off: long web addresses make long messages
+  S.open = { key, ch: ch || 'wa', step: c.step, sel: {}, links: false, short: c.inv.length > 6, linkMap: {}, text: '', panel: '' };   // links start off: long web addresses make long messages
   c.inv.forEach(i => { S.open.sel[i.id] = true; });
   regen(); $('#ch-sheet').classList.add('on'); renderSheet();
   // somebody else may have chased a moment ago: look again before the first button is pressed
@@ -592,7 +615,7 @@ function histRows(c) {
 }
 function quickDates(kind) {
   const d = n => startOfDay(Date.now() + n * DAY);
-  const opts = kind === 'promise' ? [['Tomorrow', 1], ['In 3 days', 3], ['In 7 days', 7], ['In 14 days', 14]] : [['3 days', 3], ['7 days', 7], ['14 days', 14], ['30 days', 30]];
+  const opts = kind === 'promise' ? [['Tomorrow', 1], ['In 3 days', 3], ['In 7 days', 7], ['In 14 days', 14]] : [['Tomorrow', 1], ['3 days', 3], ['7 days', 7], ['14 days', 14], ['30 days', 30]];
   return opts.map(o => '<button class="ch-b sm" data-sa="date" data-n="' + o[1] + '">' + o[0] + '</button>').join('');
 }
 
@@ -615,12 +638,13 @@ function renderSheet() {
     '<div class="bb">' + modeBar + recent + callBox + '<div class="ch-row">' + stateLine(c) + '</div>' +
     '<div class="ch-sec">Invoices to include</div><table class="ch-inv">' + c.inv.map(i => '<tr><td style="width:26px"><input type="checkbox" data-inv="' + esc(i.id) + '"' + (o.sel[i.id] ? ' checked' : '') + '></td><td><b>' + esc(i.no) + '</b><br><span style="color:var(--text2)">' + esc(i.addr || '') + '</span></td><td>' + i.late + ' days late</td><td>' + money(i.bal) + '</td></tr>').join('') + '</table>' +
     '<div class="ch-sec">Message</div><div class="ch-row"><label>Wording <select id="ch-step">' + [1, 2, 3, 4].map(s => '<option value="' + s + '"' + (o.step === s ? ' selected' : '') + '>Step ' + s + ' - ' + STEP_NAME[s] + (s === c.step ? ' (suggested)' : '') + '</option>').join('') + '</select></label>' +
-    '<label><input type="checkbox" id="ch-links"' + (o.links ? ' checked' : '') + '> Add a link to each invoice PDF</label></div>' +
+    '<label><input type="checkbox" id="ch-links"' + (o.links ? ' checked' : '') + '> Add a link to each invoice PDF</label>' +
+    (items.length > 6 ? '<label><input type="checkbox" id="ch-short"' + (o.short ? ' checked' : '') + '> Short message (5 oldest invoices, then the total)</label>' : '') + '</div>' +
     '<textarea id="ch-msg" spellcheck="true">' + esc(o.text) + '</textarea>' +
     '<div class="ch-info" id="ch-len"></div>' +
     '<div class="ch-row" style="margin-top:8px"><button class="ch-b wa" data-sa="wa"' + (wa && items.length ? '' : ' disabled') + '>Open WhatsApp' + (S.mode ? ' and go to the next client' : '') + '</button>' +
     '<button class="ch-b" data-sa="mail"' + (c.email && items.length ? '' : ' disabled') + '>Email</button><button class="ch-b" data-sa="copy"' + (items.length ? '' : ' disabled') + '>Copy message</button>' +
-    (wa ? '<a class="ch-b" href="tel:+' + wa + '" data-sa="tel">Call</a>' : '') + '</div>' +
+    (wa ? '<a class="ch-b" href="tel:+' + wa + '" data-sa="tel">Call</a>' : '') + (c.id ? '<button class="ch-b" data-sa="stmt" title="Open this client\u2019s statement">Statement</button>' : '') + '</div>' +
     '<div class="ch-info">Opening WhatsApp or the mail app saves a chase note in the portal on ' + (items.length > 1 ? 'these invoices' : 'this invoice') + '. ' + (isPhone() ? '' : 'On a computer the message goes without emoji, because WhatsApp for Windows shows them as diamonds.') + '</div>' +
     '<div class="ch-sec">After a call, or other news</div><div class="ch-row">' +
     '<button class="ch-b sm" data-sa="call">Called - spoke to them</button><button class="ch-b sm" data-sa="noanswer">Called - no answer</button><button class="ch-b sm" data-sa="other">I chased another way</button>' +
@@ -636,6 +660,7 @@ async function onSheetChange(e) {
   const o = S.open; if (!o) return; const t = e.target;
   if (t.dataset.inv) { o.sel[t.dataset.inv] = t.checked; if (o.links) await ensureLinks(); regen(); renderSheet(); }
   else if (t.id === 'ch-step') { o.step = Number(t.value); regen(); renderSheet(); }
+  else if (t.id === 'ch-short') { o.short = t.checked; regen(); renderSheet(); }
   else if (t.id === 'ch-links') { o.links = t.checked; if (o.links) await ensureLinks(); regen(); renderSheet(); }
   else if (t.id === 'ch-date') o.date = t.value;
 }
@@ -679,6 +704,18 @@ async function onSheetClick(e) {
     if (href.length > 1900) toast('The message is long - if your mail app shows it cut off, use Copy message.');
     openLink(href, false);
     return done('email', {}, 'Mail app opened - the chase is noted in the portal.');
+  }
+  if (act === 'stmt') {
+    if (!c.id) return toast('This client has no saved record, so there is no statement to open.');
+    closeSheet();
+    try {
+      await openStatements();
+      _stmtContactId = c.id; _stmtContactName = c.name; _stmtContactType = c.type || '';
+      const inp = document.getElementById('stmt-contact-inp'); if (inp) inp.value = c.name;
+      if (c.grp === 'agency') await _loadStmtAgency(c.id, c.name);
+      else { const bar = document.getElementById('stmt-agency-bar'); if (bar) bar.style.display = 'none'; await _loadStatement(c.id, c.name); }
+    } catch (x) { toast('Could not open the statement just now.'); }
+    return;
   }
   if (act === 'copy') { try { await copyText(o.text); toast('Message copied. Press "I chased another way" after you send it.'); } catch { toast('Could not copy - press and hold the message to copy it.'); } return; }
   if (act === 'call') return done('call', {}, 'Phone call noted.');
