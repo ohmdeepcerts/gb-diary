@@ -7630,6 +7630,32 @@ async function _invFetchList(params, prog) {
   return got;
 }
 
+// The portal's "All" list stops at its newest 1,000 invoices and there is no list of voided ones, so a voided invoice older than that
+// can only be found by searching for its number. Numbers run in hundreds (INV-1100 to INV-1199): below the lowest number seen for each
+// prefix, every hundred is asked for with a search (100 results at most, nowhere near the 1,000 limit). Two hundreds with nothing in
+// them in a row end the walk. `base` is the newest-1,000 list; duplicates are dropped later by invoice id.
+async function _invOlderByNumber(params, base, prog) {
+  const lowest = {};
+  for (const inv of base) {
+    const m = String((inv && inv.invoiceNo) || '').match(/^(.*?)(\d+)$/);
+    if (!m) continue;
+    const n = parseInt(m[2], 10);
+    if (!(m[1] in lowest) || n < lowest[m[1]]) lowest[m[1]] = n;
+  }
+  const walk = async ([prefix, low]) => {
+    const found = [];
+    let empty = 0;
+    for (let bucket = Math.floor(low / 100) + 1; bucket >= 1 && empty < 2; bucket--) {   // starts one hundred above, in case the cut was not exact
+      const part = await _invFetchList({ ...params, query: prefix + bucket }, prog);
+      found.push(...part);
+      empty = part.length ? 0 : empty + 1;
+    }
+    return found;
+  };
+  const parts = await Promise.all(Object.entries(lowest).map(walk));
+  return [].concat(...parts);
+}
+
 async function _loadInvoices(resetPage = false) {
   if (resetPage) _invPage = 1;
   const seq = ++_invLoadSeq;
@@ -7637,7 +7663,7 @@ async function _loadInvoices(resetPage = false) {
   if (bodyEl) bodyEl.innerHTML = '<div class="loading-row"><div class="spinner"></div><span id="inv-load-msg">Loading invoices…</span></div>';
 
   const filterParams = {
-    view: _invView,
+    view: _invView === 'void' ? 'all' : _invView,   // the portal has no view for voided invoices: they are picked out of "all"
     ..._invQuery       ? { query:       _invQuery       } : {},
     ..._invDateFrom    ? { dueDateFrom: _invDateFrom    } : {},
     ..._invDateTo      ? { dueDateTo:   _invDateTo      } : {},
@@ -7646,7 +7672,7 @@ async function _loadInvoices(resetPage = false) {
   // Fetch every invoice of the list (for each ticked contact type) for client-side sort + accurate view totals
   const totalsP = trpcQuery('invoices.totals', {}).catch(() => null);
   const prog = {
-    loaded: 0, expected: 0, failed: false, limit: false,
+    loaded: 0, expected: 0, failed: false, limit: false, cut: false,
     tick() {   // longer loads say how far they have got
       const el = document.getElementById('inv-load-msg');
       if (el && this.expected > _INV_PAGE) el.textContent = `Loading invoices… ${this.loaded.toLocaleString('en-GB')} of ${this.expected.toLocaleString('en-GB')}`;
@@ -7658,16 +7684,21 @@ async function _loadInvoices(resetPage = false) {
     const list = await _invFetchList(params, prog);
     // The portal's own "All" view stops at its newest 1,000 invoices, so older open, paid and draft ones would be missing from it:
     // when that limit is reached, add them from their own views (duplicates are dropped by invoice id).
-    if (_invView === 'all' && prog.lastTotal >= _INV_ALL_LIMIT) {
-      for (const v of ['outstanding', 'paid', 'draft']) list.push(...await _invFetchList({ ...params, view: v }, prog));
+    if ((_invView === 'all' || _invView === 'void') && prog.lastTotal >= _INV_ALL_LIMIT) {
+      const newest = list.slice();
+      if (_invView === 'all') for (const v of ['outstanding', 'paid', 'draft']) list.push(...await _invFetchList({ ...params, view: v }, prog));
+      // Voided invoices have no view of their own, so an old one can only be found by its number.
+      if (params.query) prog.cut = true;   // a search already uses the portal's search box: cannot also be used to look for numbers
+      else list.push(...await _invOlderByNumber(params, newest, prog));
     }
-    return list;
+    return _invView === 'void' ? list.filter(i => i && i.effectiveStatus === 'void') : list;
   });
   const totals = await totalsP;
   if (seq !== _invLoadSeq) return;   // a newer load started while this one was running: that one draws the page
 
-  _invCapHit      = prog.limit || prog.failed;
+  _invCapHit      = prog.limit || prog.failed || prog.cut;
   _invPartialNote = prog.limit ? `the app loads at most ${(_INV_MAX_PAGES * _INV_PAGE).toLocaleString('en-GB')} per list`
+                  : prog.cut ? 'the portal lists only its newest 1,000 invoices for a search'
                   : prog.failed ? 'some invoices did not load, press Refresh' : '';
   _invTotals    = totals;
   _invAllItems  = _invSortItems(allItems);
@@ -7797,6 +7828,7 @@ function _buildInvTopHTML() {
     { key:'all',         label:'All'         },
     { key:'draft',       label:'Drafts'      },
     { key:'paid',        label:'Paid'        },
+    { key:'void',        label:'Void'        },
   ];
   const tabsHTML = tabs.map(tab =>
     `<button class="inv-tab${_invView===tab.key?' active':''}" data-invtab="${tab.key}">${tab.label}</button>`
@@ -7860,9 +7892,9 @@ function _buildInvTopHTML() {
     ${ownerChips.map(c=>`<button class="inv-chip${_invOwnerFilter===c.key?' active':''}" data-ownerfil="${c.key}">${c.label}</button>`).join('')}
   </div>` : '';
 
-  const viewLabel = { outstanding:'Outstanding', overdue:'Overdue', all:'All', draft:'Drafts', paid:'Paid' }[_invView] || _invView;
+  const viewLabel = { outstanding:'Outstanding', overdue:'Overdue', all:'All', draft:'Drafts', paid:'Paid', void:'Void' }[_invView] || _invView;
   const viewAmt   = _invViewTotal > 0 ? _invFmt(_invViewTotal) : (_invView==='outstanding'||_invView==='overdue' ? _invFmtPence(t.owedPence) : '—');
-  const viewAmtLbl = _invView==='paid' ? 'Total Paid' : _invView==='draft' ? 'Draft Total' : 'Total Owed';
+  const viewAmtLbl = _invView==='paid' ? 'Total Paid' : _invView==='draft' ? 'Draft Total' : _invView==='void' ? 'Voided Total' : 'Total Owed';
   return `
     <div class="inv-cards">
       <div class="inv-card danger">
@@ -9040,6 +9072,10 @@ async function _invExportCSV() {
 async function _invDownloadStatement(stmtBtn) {
   if (typeof PDFLib === 'undefined') {
     alert('PDF library not loaded. Please refresh and try again.');
+    return;
+  }
+  if (_invView === 'void') {
+    alert('A statement shows what a client owes, and voided invoices are cancelled, so no statement is made from the Void list. Pick another tab to make a statement.');
     return;
   }
   const orig = stmtBtn.textContent;

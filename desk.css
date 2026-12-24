@@ -69,6 +69,7 @@
   .m-hero-k { font-size: 12px; font-weight: 800; letter-spacing: .8px; text-transform: uppercase; opacity: .78; }
   /* the Paid and Drafts tabs tint the card green / violet instead of the "owed" red glow */
   #m-money > .m-hero.is-paid { background: radial-gradient(120% 95% at 100% 0%, rgba(34,197,94,.42), transparent 58%), radial-gradient(90% 80% at 0% 100%, rgba(99,102,241,.22), transparent 60%), linear-gradient(150deg, #14302a, #0a0f1d); }
+  #m-money > .m-hero.is-void { background: radial-gradient(120% 95% at 100% 0%, rgba(148,163,184,.34), transparent 58%), radial-gradient(90% 80% at 0% 100%, rgba(99,102,241,.14), transparent 60%), linear-gradient(150deg, #232836, #0a0f1d); }
   #m-money > .m-hero.is-draft { background: radial-gradient(120% 95% at 100% 0%, rgba(168,85,247,.42), transparent 58%), radial-gradient(90% 80% at 0% 100%, rgba(99,102,241,.22), transparent 60%), linear-gradient(150deg, #231c40, #0a0f1d); }
   .m-hero-all { display: block; margin-top: 3px; font-style: normal; font-size: 11px; font-weight: 600; letter-spacing: 0; text-transform: none; opacity: .85; }
   .m-hero-amt { font-size: 46px; line-height: 1.1; font-weight: 800; letter-spacing: -1.4px; font-variant-numeric: tabular-nums; margin: 4px 0 14px; }

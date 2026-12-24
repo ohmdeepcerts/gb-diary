@@ -1266,6 +1266,7 @@
     var owed = tot.owedPence != null ? tot.owedPence / 100 : open.reduce(function (s, i) { return s + invInfo(i).bal; }, 0);
     if (dnar) owed = vw === 'draft' ? src.reduce(function (s, i) { return s + (invInfo(i).k === 'draft' ? invInfo(i).bal : 0); }, 0)
       : vw === 'paid' ? src.reduce(function (s, i) { return s + (invInfo(i).k === 'paid' ? Number(i.total || 0) : 0); }, 0)
+      : vw === 'void' ? src.reduce(function (s, i) { return s + (invInfo(i).k === 'void' ? Number(i.total || 0) : 0); }, 0)
       : open.reduce(function (s, i) { return s + invInfo(i).bal; }, 0);
     // ageing buckets (money still owed, by how late it is)
     function buckets(list) { var b = {}; AGES.forEach(function (a) { b[a.k] = { n: 0, v: 0 }; }); list.forEach(function (i) { var s = invInfo(i), x = b[ageKey(s.late)]; x.n++; x.v += s.bal; }); return b; }
@@ -1298,9 +1299,10 @@
     var heroK = 'Owed to you', chipsH = '<button type="button" data-go="overdue"><b>' + (tot.overdue != null ? tot.overdue : '\u2014') + '</b> overdue</button><button type="button" data-go="draft"><b>' + (tot.drafts != null ? tot.drafts : '\u2014') + '</b> drafts</button>';
     if (dnar) {
       var nLate = src.filter(function (i) { return invInfo(i).k === 'late'; }).length, nDraft = src.filter(function (i) { return invInfo(i).k === 'draft'; }).length;
-      heroK = vw === 'draft' ? 'Drafts, not sent yet' : vw === 'paid' ? 'Paid' : vw === 'overdue' ? 'Overdue in this view' : vw === 'all' ? 'Still owed in this view' : 'Owed in this view';
+      heroK = vw === 'draft' ? 'Drafts, not sent yet' : vw === 'paid' ? 'Paid' : vw === 'void' ? 'Voided, cancelled' : vw === 'overdue' ? 'Overdue in this view' : vw === 'all' ? 'Still owed in this view' : 'Owed in this view';
       chipsH = vw === 'paid' ? '<button type="button" data-go="paid"><b>' + src.length + plus + '</b> paid</button>'
         : vw === 'draft' ? '<button type="button" data-go="draft"><b>' + src.length + plus + '</b> drafts</button>'
+        : vw === 'void' ? '<button type="button" data-go="void"><b>' + src.length + plus + '</b> void</button>'
         : (nLate ? '<button type="button" data-go="overdue"><b>' + nLate + plus + '</b> overdue</button>' : '') + (nDraft ? '<button type="button" data-go="draft"><b>' + nDraft + plus + '</b> drafts</button>' : '');
       if (tot.owedPence != null) heroK += '<em class="m-hero-all">all invoices: ' + money(tot.owedPence / 100).replace('.00', '') + ' owed</em>';
       if (capped) heroK += '<em class="m-hero-all">partial: ' + esc(safe(function () { return _invPartialNote; }, '') || 'not every invoice loaded') + '</em>';
@@ -1310,7 +1312,7 @@
     if (cur) act.push('<button type="button" data-clear="age">' + esc(AGES.filter(function (a) { return a.k === cur; })[0].t) + (cur === 'nd' ? '' : ' late') + ic('x') + '</button>');
     if (safe(function () { return _invQuery; }, '')) act.push('<button type="button" data-clear="q">\u201c' + esc(_invQuery) + '\u201d' + ic('x') + '</button>');
     money_.innerHTML =
-      '<div class="m-hero' + (dnar && vw === 'paid' ? ' is-paid' : dnar && vw === 'draft' ? ' is-draft' : '') + '"><div class="m-hero-k">' + heroK + '</div><div class="m-hero-amt" id="m-hero-amt">' + money(heroShown == null ? 0 : heroShown) + '</div>' +
+      '<div class="m-hero' + (dnar && vw === 'paid' ? ' is-paid' : dnar && vw === 'draft' ? ' is-draft' : dnar && vw === 'void' ? ' is-void' : '') + '"><div class="m-hero-k">' + heroK + '</div><div class="m-hero-amt" id="m-hero-amt">' + money(heroShown == null ? 0 : heroShown) + '</div>' +
       '<div class="m-hero-chips">' + chipsH + '</div>' +
       (sumBar > 0 ? '<div class="m-age"><div class="m-age-t"><span>How late is it?</span><em>' + basis + '</em></div><div class="m-age-bar">' + seg + '</div><div class="m-age-leg">' + leg + '</div></div>' : '') + '</div>' +
       (parts.length ? '<div class="m-sum">' + ic('spark') + '<p>' + parts.join(' ') + '</p></div>' : '') +
