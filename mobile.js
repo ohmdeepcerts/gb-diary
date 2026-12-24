@@ -1285,10 +1285,12 @@
     if (deb[0] && deb[0].v > 0) parts.push(esc(deb[0].nm) + ' owes the most: ' + money(deb[0].v) + '.');
     var never = open.filter(function (i) { return !_invWaLog[i.id] && !lastEmail(i.id) && invInfo(i).late > 0; }).length;
     if (never) parts.push('<b>' + never + '</b> overdue ' + (never === 1 ? 'invoice has' : 'invoices have') + ' never been chased.');
-    var basis = src.length >= 500 ? src.length + ' loaded, not all' : src.length + ' invoices';
-    // the app loads at most 500 invoices per list: when that many came back there may be more, so say so instead of passing a partial figure off as the full one
-    var capped = desk && !!safe(function () { return typeof _invCapHit === 'boolean' ? _invCapHit : all.length >= 500; }, all.length >= 500), plus = capped ? '+' : '';
-    if (desk) basis = capped ? (dnar ? src.length + (src.length === 1 ? ' invoice' : ' invoices') + ' \u00b7 not all loaded' : 'not all loaded (limit 500)') : (dnar ? src.length + (src.length === 1 ? ' invoice' : ' invoices') : 'all of them');
+    // the app asks for every invoice of the list; when the list is only partial (a page would not load, or the safety stop was reached) say so
+    // instead of passing a partial figure off as the full one
+    var capNow = !!safe(function () { return typeof _invCapHit === 'boolean' ? _invCapHit : all.length >= 500; }, all.length >= 500);
+    var capped = desk && capNow, plus = capped ? '+' : '';
+    var basis = capNow ? src.length + ' loaded, not all' : src.length + ' invoices';
+    if (desk) basis = capped ? (dnar ? src.length + (src.length === 1 ? ' invoice' : ' invoices') + ' \u00b7 not all loaded' : 'not all loaded') : (dnar ? src.length + (src.length === 1 ? ' invoice' : ' invoices') : 'all of them');
     var money_ = document.createElement('div'); money_.id = 'm-money';
     var seg = AGES.map(function (a) { var b = bkBar[a.k]; return b.v > 0 ? '<button type="button" data-age="' + a.k + '" class="' + (cur === a.k ? 'on' : '') + '" style="flex:' + Math.max(b.v, sumBar * 0.035) + ';background:' + a.col + '" aria-label="' + a.t + '"></button>' : ''; }).join('');
     var leg = AGES.map(function (a) { var b = bkBar[a.k]; return b.n ? '<button type="button" data-age="' + a.k + '" class="' + (cur === a.k ? 'on' : '') + '"><i style="background:' + a.col + '"></i><b>' + money(b.v).replace('.00', '') + '</b><span>' + a.t + '</span></button>' : ''; }).join('');
@@ -1301,7 +1303,7 @@
         : vw === 'draft' ? '<button type="button" data-go="draft"><b>' + src.length + plus + '</b> drafts</button>'
         : (nLate ? '<button type="button" data-go="overdue"><b>' + nLate + plus + '</b> overdue</button>' : '') + (nDraft ? '<button type="button" data-go="draft"><b>' + nDraft + plus + '</b> drafts</button>' : '');
       if (tot.owedPence != null) heroK += '<em class="m-hero-all">all invoices: ' + money(tot.owedPence / 100).replace('.00', '') + ' owed</em>';
-      if (capped) heroK += '<em class="m-hero-all">partial: the app loads at most 500 per list</em>';
+      if (capped) heroK += '<em class="m-hero-all">partial: ' + esc(safe(function () { return _invPartialNote; }, '') || 'not every invoice loaded') + '</em>';
     }
     var fl = $$('#inv-top [data-chasefil]').map(function (c) { var k = c.dataset.chasefil || ''; return '<button type="button" data-chase="' + esc(k) + '" class="' + (c.classList.contains('active') ? 'on' : '') + '">' + esc(CHASE_LBL[k] != null ? CHASE_LBL[k] : c.textContent.trim()) + '</button>'; }).join('');
     var act = [];

@@ -7242,7 +7242,7 @@ let _invItems       = [];
 let _invAllItems    = [];
 let _invTotal       = 0;
 let _invViewTotal   = 0;
-let _invCapHit      = false;   // true when a list stopped at the 500-invoice limit and the portal may hold more
+let _invCapHit      = false;   // true when the list is only partial (a safety limit was reached or a page would not load), see _invPartialNote
 let _stmtContactId   = null;
 let _stmtContactName = '';
 let _stmtContactType = '';
@@ -7577,10 +7577,63 @@ function _wireInvContactPicker(box) {
   btn.addEventListener('click', () => { pop ? close(true) : open(); });
 }
 
+// ── Loading every invoice of a list ──
+// The portal gives at most 100 invoices a page and says how many there are in all ("total", "hasMore"), so the app asks for page 1,
+// then the other pages a few at a time. 60 pages (6,000 per contact type) is only a safety stop; hitting it, or a page that will not
+// load, is reported as "partial" instead of passing an incomplete figure off as the full one.
+const _INV_PAGE = 100, _INV_MAX_PAGES = 60, _INV_ALL_LIMIT = 1000;
+let _invLoadSeq = 0;          // every load gets a number, so a slow older load cannot draw over a newer one
+let _invPartialNote = '';     // why the list is partial ('' when every invoice came back)
+async function _invFetchList(params, prog) {
+  const rowsOf = r => (r && (r.invoices || r.items)) || [];
+  const ask = async page => {
+    for (let tries = 0; tries < 2; tries++) {
+      const r = await trpcQuery('invoices.list', { ...params, page, pageSize: _INV_PAGE }).catch(() => null);
+      if (r) return r;
+    }
+    return null;
+  };
+  const first = await ask(1);
+  if (!first) { prog.failed = true; return []; }
+  const got = rowsOf(first).slice(), total = Number(first.total);
+  prog.lastTotal = total;
+  prog.expected += Number.isFinite(total) ? Math.max(total, got.length) : got.length;
+  prog.loaded += got.length; prog.tick();
+  const hasMore = r => r.hasMore === undefined ? rowsOf(r).length >= _INV_PAGE : !!r.hasMore;
+  if (!hasMore(first)) return got;
+  if (Number.isFinite(total) && total > got.length) {
+    // the number of pages is known: ask for the rest four at a time
+    const pages = Math.ceil(total / _INV_PAGE), last = Math.min(pages, _INV_MAX_PAGES), todo = [], res = {};
+    if (pages > _INV_MAX_PAGES) prog.limit = true;
+    for (let p = 2; p <= last; p++) todo.push(p);
+    let next = 0;
+    const worker = async () => {
+      while (next < todo.length) {
+        const p = todo[next++], r = await ask(p);
+        if (!r) { prog.failed = true; continue; }
+        res[p] = rowsOf(r); prog.loaded += res[p].length; prog.tick();
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(4, todo.length) }, worker));
+    for (const p of todo) if (res[p]) got.push(...res[p]);
+    return got;
+  }
+  // no total given: follow "hasMore" one page at a time
+  for (let p = 2; p <= _INV_MAX_PAGES; p++) {
+    const r = await ask(p);
+    if (!r) { prog.failed = true; break; }
+    const b = rowsOf(r); got.push(...b); prog.loaded += b.length; prog.tick();
+    if (!hasMore(r)) break;
+    if (p === _INV_MAX_PAGES) prog.limit = true;
+  }
+  return got;
+}
+
 async function _loadInvoices(resetPage = false) {
   if (resetPage) _invPage = 1;
+  const seq = ++_invLoadSeq;
   const bodyEl = document.getElementById('inv-body');
-  if (bodyEl) bodyEl.innerHTML = '<div class="loading-row"><div class="spinner"></div>Loading invoices…</div>';
+  if (bodyEl) bodyEl.innerHTML = '<div class="loading-row"><div class="spinner"></div><span id="inv-load-msg">Loading invoices…</span></div>';
 
   const filterParams = {
     view: _invView,
@@ -7589,24 +7642,33 @@ async function _loadInvoices(resetPage = false) {
     ..._invDateTo      ? { dueDateTo:   _invDateTo      } : {},
   };
 
-  // Fetch all items (up to 500 per contact type) for client-side sort + accurate view totals
+  // Fetch every invoice of the list (for each ticked contact type) for client-side sort + accurate view totals
   const totalsP = trpcQuery('invoices.totals', {}).catch(() => null);
-  let capHit = false;
+  const prog = {
+    loaded: 0, expected: 0, failed: false, limit: false,
+    tick() {   // longer loads say how far they have got
+      const el = document.getElementById('inv-load-msg');
+      if (el && this.expected > _INV_PAGE) el.textContent = `Loading invoices… ${this.loaded.toLocaleString('en-GB')} of ${this.expected.toLocaleString('en-GB')}`;
+    },
+  };
   const allItems = await _invEachType(async typeParam => {
-    const got = [];
-    let page = 1;
-    while (true) {
-      const r = await trpcQuery('invoices.list', { ...filterParams, ...typeParam, page, pageSize: 100 }).catch(() => null);
-      const batch = r?.invoices || r?.items || [];
-      got.push(...batch);
-      if (batch.length < 100 || got.length >= 500) { if (batch.length === 100 && got.length >= 500) capHit = true; break; }
-      page++;
+    const params = { ...filterParams, ...typeParam };
+    prog.lastTotal = 0;
+    const list = await _invFetchList(params, prog);
+    // The portal's own "All" view stops at its newest 1,000 invoices, so older open, paid and draft ones would be missing from it:
+    // when that limit is reached, add them from their own views (duplicates are dropped by invoice id).
+    if (_invView === 'all' && prog.lastTotal >= _INV_ALL_LIMIT) {
+      for (const v of ['outstanding', 'paid', 'draft']) list.push(...await _invFetchList({ ...params, view: v }, prog));
     }
-    return got;
+    return list;
   });
-  _invCapHit = capHit;
+  const totals = await totalsP;
+  if (seq !== _invLoadSeq) return;   // a newer load started while this one was running: that one draws the page
 
-  _invTotals    = await totalsP;
+  _invCapHit      = prog.limit || prog.failed;
+  _invPartialNote = prog.limit ? `the app loads at most ${(_INV_MAX_PAGES * _INV_PAGE).toLocaleString('en-GB')} per list`
+                  : prog.failed ? 'some invoices did not load, press Refresh' : '';
+  _invTotals    = totals;
   _invAllItems  = _invSortItems(allItems);
   _invTotal     = _invAllItems.length;
   _invViewTotal = _invAllItems.reduce((s, i) => s + (i.total || 0), 0);
