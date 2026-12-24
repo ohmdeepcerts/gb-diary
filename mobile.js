@@ -1921,7 +1921,7 @@
   function openMenu() {
     var menu = $('#m-menu');
     var items = [['Needs attention', function () { openAttention(); }], ['Month', function () { switchView('month'); }], ['Week', function () { switchView('week'); }], ['Failed jobs', function () { switchView('day'); setTimeout(function () { var b = $('#day-failed-btn'); if (b) b.click(); }, 600); }],
-      ['Statements', function () { switchView('statements'); }], ['Emails', function () { switchView('emails'); }], ['Directory', function () { switchView('directory'); }], ['Certificates', function () { switchView('certs'); }]];
+      ['Statements', function () { switchView('statements'); }], ['Emails', function () { switchView('emails'); }], ['Directory', function () { switchView('directory'); }], ['Certificates', function () { switchView('certs'); }], ['Drafts desk', function () { switchView('drafts'); }]];
     var items2 = [['Refresh', function () { var r = $('.view.active [id$="refresh"], .view.active .inv-refresh-btn'); if (r) r.click(); }], ['Dark / light', function () { toggleTheme(); }],
       ['Settings', function () { openSettingsModal('api'); }], ['Sign out', async function () { if (await mConfirm({ title: 'Sign out?', text: 'You will need to sign in again.', yes: 'Yes, sign out' })) logout(); }, true]];
     menu.innerHTML = '<div class="m-bk"></div><div class="m-sheet"><h3>Other screens</h3>' +
@@ -1947,7 +1947,7 @@
     body.classList.toggle('m-all', id === 'view-day' && all);
     body.classList.toggle('m-over', !!$('#jd-overlay.jd-open') || ($('#view-add') && $('#view-add').style.display !== 'none' && $('#view-add').style.display !== '') || !!$('#qb-overlay.qb-open'));
     var tab = '';
-    if (id === 'view-invoices') tab = 'inv';
+    if (id === 'view-invoices' || id === 'view-drafts') tab = 'inv';
     else if (id === 'view-chase') tab = 'chase';
     else if (id === 'view-day') tab = body.classList.contains('m-eng-open') ? 'eng' : (all ? 'all' : 'day');
     $$('#m-bar button').forEach(function (b) { b.classList.toggle('on', b.dataset.t === tab); });
