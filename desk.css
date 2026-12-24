@@ -27,6 +27,24 @@
   #view-invoices.d-mon .inv-filter-bar input, #view-invoices.d-mon .inv-filter-bar select { min-height: 36px; padding: 0 12px; border-radius: 10px; font-size: 13px; background: var(--bg2); color: var(--text); }
   #view-invoices.d-mon .inv-filter-bar input:focus, #view-invoices.d-mon .inv-filter-bar select:focus { outline: 2px solid rgba(96,165,250,.5); outline-offset: 0; border-color: #60a5fa; }
   #view-invoices.d-mon .inv-filter-bar > button { min-height: 36px; padding: 0 15px !important; border-radius: 10px !important; font-size: 13px !important; }
+  /* ── Fewer lines: the tabs, the Chase chips and the buttons share one line, search + the other boxes the next ──
+     (the original page stacks the five groups on five lines; the controls themselves are the same ones) */
+  #view-invoices.d-mon #inv-top { display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; row-gap: 8px; padding: 12px 22px; }
+  #view-invoices.d-mon #inv-top > .inv-tabs { order: 1; padding: 0; margin: 0; width: auto; }
+  #view-invoices.d-mon #inv-top > .inv-aging-row { order: 2; padding: 0; margin: 0; width: auto; }
+  #view-invoices.d-mon #inv-top > .inv-filter-bar { display: contents; }          /* the two original rows of boxes flow into the same lines */
+  #view-invoices.d-mon #inv-top #inv-search { order: 5; flex: 1 1 240px; min-width: 200px; width: auto; }
+  #view-invoices.d-mon #inv-top #inv-ct, #view-invoices.d-mon #inv-top #inv-sort { order: 6; }
+  #view-invoices.d-mon #inv-top #inv-date-from, #view-invoices.d-mon #inv-top #inv-date-from ~ * { order: 7; }
+  #view-invoices.d-mon #inv-top #d-acts { order: 8; margin-left: auto; display: flex; gap: 8px; }   /* CSV, Statement and Table view stay together */
+  #view-invoices.d-mon #d-acts > button { min-height: 36px; padding: 0 15px !important; border-radius: 10px !important; font-size: 13px !important; }
+  @media (min-width: 1300px) {                      /* wide enough: the buttons join the first line and search starts the second */
+    #view-invoices.d-mon #inv-top #d-acts { order: 3; }
+    #view-invoices.d-mon #inv-top::after { content: ''; order: 4; flex: 0 0 100%; height: 0; }
+    /* the Overdue tab has one more line of Age chips: the buttons then end the search line instead of sitting alone on a line */
+    #view-invoices.d-mon #inv-top:has(> .inv-aging-row ~ .inv-aging-row) #d-acts { order: 8; }
+  }
+
   /* the Card view / Table view switch: same size as the CSV button next to it in the table, bigger in the card view */
   #view-invoices .d-lay { padding: 5px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 11px; font-weight: 600; cursor: pointer; white-space: nowrap; }
   #view-invoices.d-mon .d-lay { min-height: 36px; padding: 0 15px; border-radius: 10px; background: var(--bg2); font-size: 13px; font-weight: 700; }

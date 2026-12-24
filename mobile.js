@@ -1434,6 +1434,12 @@
     b.title = deskLayout() === 'cards' ? 'Show the original table with every column' : 'Show the invoice cards';
     b.onclick = function () { try { localStorage.setItem('gb_inv_layout', deskLayout() === 'cards' ? 'table' : 'cards'); } catch (e) {} safe(function () { _renderInvoicePage(); }); };
     var st = $('#inv-stmt-btn', bar); bar.insertBefore(b, st ? st.nextSibling : null);
+    // card view only: CSV, Statement and the switch go into one box so the page can keep them together on one line (Table view stays as it was)
+    if (deskLayout() === 'cards') {
+      var csv = $('#inv-csv-btn', bar), w = document.createElement('div'); w.id = 'd-acts';
+      bar.insertBefore(w, csv || b);
+      [csv, st, b].forEach(function (x) { if (x) w.appendChild(x); });
+    }
   }
   function installMoney() {
     if (typeof _renderInvoicePage !== 'function' || window._renderInvoicePage._m) return;
