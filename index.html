@@ -22,7 +22,7 @@
     var go = function () { if (decided) return; decided = true; location.replace(target); };
     var probe = document.createElement('link');
     probe.rel = 'stylesheet';
-    probe.href = WORKER + '/diary/mobile.css?v=20261224d';
+    probe.href = WORKER + '/diary/mobile.css?v=20261224f';
     probe.onload = go;
     probe.onerror = stay;
     document.head.appendChild(probe);
@@ -972,7 +972,7 @@
   }
   .qb-btn-row { display: flex; gap: 8px; flex-wrap: wrap; flex-shrink: 0; }
 </style>
-<link rel="stylesheet" href="mobile.css?v=20261224d">
+<link rel="stylesheet" href="mobile.css?v=20261224f">
 </head>
 <body data-theme="dark">
 
@@ -1389,7 +1389,7 @@
 <script async src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 <script src="quote-header.js?v=20261223e"></script>
 <script src="app.js?v=20261224c"></script>
-<script src="mobile.js?v=20261224e"></script>
+<script src="mobile.js?v=20261224f"></script>
 <span id="email-sync-pill"></span>
 </body>
 </html>

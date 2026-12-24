@@ -1333,8 +1333,10 @@
       '<div class="m-ic-st" data-st>' + stampsHtml(i) + '</div>' +
       '<div class="m-ic-acts">' + acts + '</div></div>';
   }
-  function cardAct(a, inv, row) {
+  function cardAct(a, inv, row, ctx) {
     var press = function (sel, miss) { var b = row && $(sel, row); if (b) b.click(); else toast(miss); };
+    if (ctx === 'stmt' && (a === 'chase' || a === 'email')) { goInvoices(inv); return; }
+    if (ctx === 'stmt' && a === 'pay') { if (typeof _openRecordPayment === 'function') { _openRecordPayment(inv.id, invInfo(inv).bal, inv.invoiceNo || ''); watchPayment(); } else toast('This invoice cannot take a payment.'); return; }
     if (a === 'chase') press('.inv-wa-btn', 'There is no phone number on this invoice.');
     else if (a === 'email') press('.inv-email-btn', 'There is no email address on this invoice.');
     else if (a === 'pdf') pdfSheet('inv', inv.id, 'Invoice ' + (inv.invoiceNo || ''), inv.invoiceNo || 'Invoice');
@@ -1386,12 +1388,12 @@
     var none = s.open && s.k !== 'draft' && !wa && !em ? '<div class="m-tl-i warn"><i>' + ic('spark') + '</i><div><b>Not chased yet</b><span>No WhatsApp or email has been sent for this invoice.</span></div></div>' : '';
     return ev.map(function (e) { return '<div class="m-tl-i' + (e.ok ? ' ok' : '') + (e.due === 2 ? ' bad' : '') + '"><i>' + ic(e.i) + '</i><div><b>' + esc(e.h) + '</b>' + (e.s ? '<span>' + esc(e.s) + '</span>' : '') + '</div><time>' + when(e.t, e.tm) + '</time></div>'; }).join('') + none;
   }
-  async function invSheet(i, row) {
+  async function invSheet(i, row, ctx) {
     var s = invInfo(i), nm = i.contactName || 'No name', total = Number(i.total || 0), paid = Number(i.paidAmount || 0), pct = total > 0 ? Math.max(0, Math.min(100, paid / total * 100)) : 0, C = 2 * Math.PI * 44;
     var left = s.k === 'credit' ? total : (s.bal > 0 ? s.bal : total), cap = s.k === 'credit' ? 'credit' : s.k === 'paid' ? 'paid in full' : s.k === 'draft' ? 'draft' : 'left to pay';
     var phone = String(i.contactPhone || '').trim(), mail = String(i.contactEmail || '').trim(), canChase = s.open && s.k !== 'draft';
     var big = function (a, icn, lbl, off) { return '<button type="button" data-a="' + a + '"' + (off ? ' class="off"' : '') + '>' + ic(icn) + '<span>' + lbl + '</span></button>'; };
-    var grid = (canChase ? big('chase', 'chat', 'Chase on WhatsApp', !(row && $('.inv-wa-btn', row))) : '') + big('email', 'mail', s.k === 'draft' ? 'Send invoice' : 'Email invoice', !(row && $('.inv-email-btn', row))) + big('pdf', 'file', 'PDF') + (canChase ? big('pay', 'pound', 'Record payment') : '') + big('job', 'job', 'Open job', !i.jobId) + (s.open ? big('owner', 'user', _invOwnerMap[i.id] ? 'Owner: ' + esc(_invOwnerMap[i.id]) : 'Set owner') : '');
+    var grid = (canChase ? big('chase', 'chat', 'Chase on WhatsApp', !(ctx || (row && $('.inv-wa-btn', row)))) : '') + big('email', 'mail', s.k === 'draft' ? 'Send invoice' : 'Email invoice', !(ctx || (row && $('.inv-email-btn', row)))) + big('pdf', 'file', 'PDF') + (canChase ? big('pay', 'pound', 'Record payment') : '') + big('job', 'job', 'Open job', !i.jobId) + (s.open ? big('owner', 'user', _invOwnerMap[i.id] ? 'Owner: ' + esc(_invOwnerMap[i.id]) : 'Set owner') : '');
     var cache = _invDescCache[i.id] || {}, pays = i.payments && i.payments.length ? i.payments : (cache.payments || []), lines = cache.lineItems || [];
     var lineHtml = function (ls) { return ls.length ? '<div class="m-sec">What it is for</div><div class="m-li">' + ls.map(function (l) { return '<div><span>' + esc(l.description || '') + (l.qty && l.qty !== 1 ? ' <em>\u00d7' + l.qty + '</em>' : '') + '</span><b>' + money(l.lineTotal != null ? l.lineTotal : (l.qty || 1) * (l.unitPrice || 0)) + '</b></div>'; }).join('') + '</div>' : ''; };
     var sh = dsOpen(i.invoiceNo || 'Invoice',
@@ -1406,7 +1408,7 @@
       var b = e.target.closest('button[data-a]'); if (!b) return;
       sh.close();
       if (b.dataset.a === 'owner') { ownerSheet(i); return; }
-      cardAct(b.dataset.a, i, row);
+      cardAct(b.dataset.a, i, row, ctx);
     };
     if (!(cache.lineItems && cache.lineItems.length) || !pays.length) {      // not loaded yet: ask the portal (read only)
       try {
@@ -1466,6 +1468,167 @@
       e.stopPropagation(); e.preventDefault();
       lightbox(tiles.map(function (t) { var im = $('img', t), lab = $('.jd-photo-label', t); return { url: im.src, label: im.alt || 'Photo', who: lab ? lab.textContent.split(' \u00b7 ').slice(1).join(' \u00b7 ') : '' }; }), n);
     }, true);
+  }
+
+  // ── Statements: one client's account as a card screen ──
+  var lastStmt = null, lastLoad = null, stmtAge = '';
+  // Chase and Email need the invoice's own row on the Invoices screen, so from a Statement they take you there with the invoice found
+  function goInvoices(inv) {
+    safe(function () { _invQuery = inv.invoiceNo || ''; _invDateFrom = ''; _invDateTo = ''; _invView = 'all'; });
+    toast('Opening ' + (inv.invoiceNo || 'the invoice') + ' in Invoices \u2014 tap Chase or Email there.');
+    safe(function () { return switchView('invoices'); });
+  }
+  // After a payment form closes, load the account again so the numbers are right
+  function watchPayment() {
+    var n = 0, t = setInterval(function () {
+      n++; if (n > 1200) { clearInterval(t); return; }
+      if (n < 3 || $('.inv-modal-backdrop')) return;
+      clearInterval(t);
+      if ($('#view-statements.active') && lastLoad) safe(function () { return _loadStatement(lastLoad[0], lastLoad[1]); });
+    }, 500);
+  }
+  function stCard(i, s, n) {
+    var addr = i.siteAddress || i.contactAddress || '', total = Number(i.total || 0), paid = Number(i.paidAmount || 0);
+    var amt = s.k === 'credit' ? total : (s.bal > 0 ? s.bal : total), prog = paid > 0 && s.bal > 0 && total > 0 ? Math.min(100, Math.round(paid / total * 100)) : 0;
+    return '<div class="m-ic-card k-' + s.k + (s.sev ? ' s' + s.sev : '') + '" data-sid="' + esc(i.id) + '" style="--n:' + Math.min(n, 12) + '">' +
+      '<div class="m-ic-top" role="button" tabindex="0" aria-label="Open ' + esc(i.invoiceNo || 'invoice') + '"><div class="m-ic-who"><b>' + esc(addr || i.invoiceNo || 'Invoice') + '</b><span>' + esc(i.invoiceNo || '') + (i.jobNo ? ' \u00b7 ' + esc(i.jobNo) : '') + '</span></div>' +
+      '<div class="m-ic-amt"><b>' + money(amt) + '</b><span class="m-pill k-' + s.k + (s.sev ? ' s' + s.sev : '') + '">' + esc(s.t) + '</span></div></div>' +
+      (prog ? '<div class="m-prog"><i style="width:' + prog + '%"></i></div><div class="m-prog-t">' + money(paid) + ' paid of ' + money(total) + '</div>' : '') +
+      '<div class="m-ic-meta">' + (i.issuedAt ? '<span>Issued ' + dShort(i.issuedAt) + '</span>' : '') + (i.dueAt ? '<span>Due ' + dShort(i.dueAt) + '</span>' : '') + '</div>' +
+      '<div class="m-ic-st" data-st>' + stampsHtml(i) + '</div></div>';
+  }
+  function stmtPaint() {
+    var view = $('#view-statements'), box = $('#stmt-content');
+    if (!view || !box || !isPhone() || !lastStmt) return;
+    $$('#m-st', box).forEach(function (n) { n.remove(); });
+    view.classList.remove('m-stm');
+    var d = lastStmt, inv = d.invoices || [], pays = (d.payments || []).slice();
+    if (!inv.length && !pays.length) return;                       // nothing to show: the original "No transactions found" stays
+    var every = inv.map(function (i) { return { i: i, s: invInfo(i) }; }), info = every.filter(function (x) { return x.s.k !== 'void'; }), voided = every.filter(function (x) { return x.s.k === 'void'; });
+    var open = info.filter(function (x) { return x.s.open; }).sort(function (a, b) { return (a.i.dueAt ? Date.parse(a.i.dueAt) : 9e15) - (b.i.dueAt ? Date.parse(b.i.dueAt) : 9e15); });
+    var credits = info.filter(function (x) { return x.s.k === 'credit'; }), paidInv = info.filter(function (x) { return x.s.k === 'paid'; });
+    var late = open.filter(function (x) { return x.s.late > 0; });
+    var owed = open.reduce(function (s, x) { return s + x.s.bal; }, 0) + credits.reduce(function (s, x) { return s + Number(x.i.balance != null ? x.i.balance : x.i.total || 0); }, 0);
+    var invoiced = info.reduce(function (s, x) { return s + (x.s.k === 'draft' ? 0 : Number(x.i.total || 0)); }, 0), paidSum = info.reduce(function (s, x) { return s + Number(x.i.paidAmount || 0); }, 0);
+    var bk = {}; AGES.forEach(function (a) { bk[a.k] = { n: 0, v: 0 }; });
+    open.forEach(function (x) { var b = bk[ageKey(x.s.late)]; b.n++; b.v += x.s.bal; });
+    var sum = open.reduce(function (s, x) { return s + x.s.bal; }, 0);
+    var seg = AGES.map(function (a) { var b = bk[a.k]; return b.v > 0 ? '<button type="button" data-sage="' + a.k + '" class="' + (stmtAge === a.k ? 'on' : '') + '" style="flex:' + Math.max(b.v, sum * 0.035) + ';background:' + a.col + '" aria-label="' + a.t + '"></button>' : ''; }).join('');
+    var leg = AGES.map(function (a) { var b = bk[a.k]; return b.n ? '<button type="button" data-sage="' + a.k + '" class="' + (stmtAge === a.k ? 'on' : '') + '"><i style="background:' + a.col + '"></i><b>' + money(b.v).replace('.00', '') + '</b><span>' + a.t + '</span></button>' : ''; }).join('');
+    // what to say in one short paragraph
+    var parts = [];
+    if (late.length) { var old = late.reduce(function (m, x) { return x.s.late > m.s.late ? x : m; }, late[0]); parts.push('<b>' + late.length + '</b> of ' + open.length + ' open ' + (open.length === 1 ? 'invoice is' : 'invoices are') + ' overdue. The oldest (' + esc(old.i.invoiceNo || '') + ') is ' + old.s.late + ' days late.'); }
+    else if (open.length) parts.push('Nothing is overdue yet.');
+    else parts.push('Nothing is owed. This account is paid up.');
+    pays.sort(function (a, b) { return Date.parse(b.receivedAt || 0) - Date.parse(a.receivedAt || 0); });
+    if (pays[0] && pays[0].receivedAt) parts.push('Last payment: ' + money(pays[0].amount || 0) + ' on ' + dShort(pays[0].receivedAt) + '.'); else if (paidSum > 0.005) parts.push(money(paidSum) + ' has been paid so far.'); else if (open.length) parts.push('No payment has been recorded yet.');
+    var never = late.filter(function (x) { return !_invWaLog[x.i.id] && !lastEmail(x.i.id); }).length;
+    if (never) parts.push('<b>' + never + '</b> overdue ' + (never === 1 ? 'invoice has' : 'invoices have') + ' never been chased.');
+    // who to remind: the first overdue invoice's contact, and every overdue invoice that goes to the same number
+    var who1 = late[0] && late[0].i, ph = who1 ? ukPhone(who1.contactPhone) : '', grp = who1 ? late.filter(function (x) { return !ph || ukPhone(x.i.contactPhone) === ph; }) : [];
+    var anyPhone = (inv.filter(function (i) { return i.contactPhone; })[0] || {}).contactPhone || '', anyMail = (inv.filter(function (i) { return i.contactEmail; })[0] || {}).contactEmail || '';
+    var acts = (grp.length ? '<button type="button" class="wa" data-chase="1">' + ic('chat') + 'Remind on WhatsApp \u00b7 ' + (grp.length === late.length ? grp.length + ' overdue' : grp.length + ' of ' + late.length + ' overdue') + '</button>' : '') +
+      (anyPhone ? '<a href="tel:' + esc(String(anyPhone).replace(/[^\d+]/g, '')) + '">' + ic('phone') + 'Call</a>' : '') + (anyMail ? '<a href="mailto:' + esc(anyMail) + '">' + ic('mail') + 'Email</a>' : '');
+    var shown = stmtAge ? open.filter(function (x) { return ageKey(x.s.late) === stmtAge; }) : open, k = 0;
+    var pay = pays.map(function (p, n) { return '<div class="m-pay-i' + (n > 4 ? ' m-hid' : '') + '"><i>' + ic('pound') + '</i><div><b>' + money(p.amount || 0) + '</b><span>' + esc([p.method ? String(p.method).replace(/_/g, ' ') : '', p.reversesPaymentId ? 'reversal' : p.reversedByPaymentId ? 'reversed' : '', p.ref || p.reference || (p.invoiceNo ? 'for ' + p.invoiceNo : '')].filter(Boolean).join(' \u00b7 ')) + '</span></div><em>' + (p.receivedAt ? dShort(p.receivedAt) : '') + '</em></div>'; }).join('');
+    var st = document.createElement('div'); st.id = 'm-st';
+    st.innerHTML =
+      '<div class="m-hero"><div class="m-hero-k">Statement</div><div class="m-st-nm">' + esc(d.name || 'Client') + '</div><div class="m-hero-amt">' + money(Math.abs(owed)) + '</div><div class="m-st-cap">' + (owed > 0.005 ? 'owed to you' : owed < -0.005 ? 'in credit' : 'nothing owed') + '</div>' +
+      '<div class="m-hero-chips"><span><b>' + late.length + '</b> overdue</span><span><b>' + money(paidSum).replace('.00', '') + '</b> paid</span><span><b>' + info.filter(function (x) { return x.s.k !== 'draft'; }).length + '</b> invoices</span></div>' +
+      (sum > 0 ? '<div class="m-age"><div class="m-age-t"><span>How late is it?</span><em>' + (stmtAge ? 'tap again to clear' : 'tap a colour to filter') + '</em></div><div class="m-age-bar">' + seg + '</div><div class="m-age-leg">' + leg + '</div></div>' : '') + '</div>' +
+      '<div class="m-sum">' + ic('spark') + '<p>' + parts.join(' ') + '</p></div>' +
+      (acts ? '<div class="m-st-act">' + acts + '</div>' : '') +
+      (open.length ? '<div class="m-sec">To pay \u00b7 ' + shown.length + (stmtAge ? ' of ' + open.length : '') + '</div><div class="m-st-list">' + shown.map(function (x) { return stCard(x.i, x.s, k++); }).join('') + '</div>' : '') +
+      (credits.length ? '<div class="m-sec">Credit notes \u00b7 ' + credits.length + '</div><div class="m-st-list">' + credits.map(function (x) { return stCard(x.i, x.s, k++); }).join('') + '</div>' : '') +
+      (pays.length ? '<div class="m-sec">Payments received \u00b7 ' + pays.length + '</div><div class="m-pay" id="m-st-pay">' + pay + '</div>' + (pays.length > 5 ? '<button type="button" class="m-more" data-more="m-st-pay">Show all ' + pays.length + ' payments</button>' : '') : '') +
+      (paidInv.length ? '<button type="button" class="m-more" data-more="m-st-paid" data-lbl="Show ' + paidInv.length + ' paid ' + (paidInv.length === 1 ? 'invoice' : 'invoices') + '">Show ' + paidInv.length + ' paid ' + (paidInv.length === 1 ? 'invoice' : 'invoices') + '</button><div class="m-st-list m-hid" id="m-st-paid">' + paidInv.map(function (x) { return stCard(x.i, x.s, 0); }).join('') + '</div>' : '') +
+      (voided.length ? '<button type="button" class="m-more" data-more="m-st-void" data-lbl="Show ' + voided.length + ' voided ' + (voided.length === 1 ? 'invoice' : 'invoices') + '">Show ' + voided.length + ' voided ' + (voided.length === 1 ? 'invoice' : 'invoices') + '</button><div class="m-st-list m-hid" id="m-st-void">' + voided.map(function (x) { return stCard(x.i, x.s, 0); }).join('') + '</div>' : '') +
+      '<div class="m-st-foot">Worked out from this client\u2019s invoices in the portal: ' + money(invoiced) + ' invoiced, ' + money(paidSum) + ' paid. Voided invoices and drafts are not counted as owed.</div>';
+    box.insertBefore(st, box.firstChild); view.classList.add('m-stm');
+    st.onclick = function (e) {
+      var g;
+      if ((g = e.target.closest('[data-sage]'))) { var kk = g.dataset.sage; stmtAge = stmtAge === kk ? '' : kk; stmtPaint(); return; }
+      if ((g = e.target.closest('[data-more]'))) {
+        var tgt = $('#' + g.dataset.more, st); if (!tgt) return;
+        if (tgt.classList.contains('m-hid')) { tgt.classList.remove('m-hid'); g.textContent = 'Hide'; } else if (g.dataset.lbl) { tgt.classList.add('m-hid'); g.textContent = g.dataset.lbl; }
+        else { $$('.m-pay-i', tgt).forEach(function (r, n) { if (n > 4) r.classList.remove('m-hid'); }); g.remove(); }
+        return;
+      }
+      if (e.target.closest('[data-chase]')) { stmtChaseSheet(grp.map(function (x) { return x.i; }), (who1 && who1.contactName) || d.name || 'there', who1 && who1.contactPhone); return; }
+      var card = e.target.closest('.m-ic-card[data-sid]'); if (!card) return;
+      var one = inv.filter(function (i) { return i.id === card.dataset.sid; })[0]; if (one) invSheet(one, null, 'stmt');
+    };
+  }
+  // A reminder for every overdue invoice of this client: same message and the same "chase noted" as the Chase button on Invoices
+  function stmtChaseSheet(list, cname, phone) {
+    var wa = ukPhone(phone), all = list.map(chaseItem).sort(function (a, b) { return (a.invNo || '').localeCompare(b.invNo || '', undefined, { numeric: true }); });
+    if (!all.length) { toast('Nothing is overdue.'); return; }
+    var sh = dsOpen('WhatsApp reminder', ''); if (!sh) return;
+    var total = all.reduce(function (s, i) { return s + i.bal; }, 0);
+    sh.body.innerHTML =
+      '<div class="m-ds-r"><span>Client</span><span>' + esc(cname) + '</span></div><div class="m-ds-r"><span>Overdue invoices</span><span>' + all.length + '</span></div><div class="m-ds-r"><span>Total</span><span>' + money(total) + '</span></div>' +
+      '<div class="m-ds-lbl">Message (you can change it)</div><textarea id="m-ch-msg" rows="10"></textarea>' +
+      (wa ? '<a class="m-ds-btn wa" id="m-ch-go" target="_blank" rel="noopener">Open WhatsApp</a><div class="m-ds-sub">WhatsApp opens with this message already typed. Tapping this also notes the chase on ' + (all.length === 1 ? 'the job' : 'each job') + '.</div>'
+          : '<button type="button" class="m-ds-btn wa" id="m-ch-go">Copy the message</button><div class="m-ds-sub">There is no usable phone number for this client, so the message is copied for you to paste.</div>') +
+      '<div class="m-ds-ok" id="m-ch-done" style="display:none"></div>';
+    var ta = $('#m-ch-msg', sh.root), go = $('#m-ch-go', sh.root);
+    ta.value = all.length === 1 ? chaseMsgOne(all[0], cname) : chaseMsgAll(all, cname);
+    function setLink() { if (wa && go) go.href = 'https://wa.me/' + wa + '?text=' + encodeURIComponent(ta.value); }
+    setLink(); ta.addEventListener('input', setLink);
+    function done(msg) { var m = $('#m-ch-done', sh.root); if (m) { m.textContent = msg; m.style.display = 'block'; } }
+    if (wa) go.addEventListener('click', function () { recordChase(all, all.length > 1); setTimeout(stmtPaint, 400); done('Chase noted on ' + (all.length > 1 ? 'all ' + all.length + ' invoices' : all[0].invNo) + ' \u2713'); });
+    else go.addEventListener('click', function () {
+      var p = navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(ta.value) : Promise.reject();
+      Promise.resolve(p).then(function () { recordChase(all, all.length > 1); setTimeout(stmtPaint, 400); done('Message copied, and the chase is noted \u2713'); }, function () { ta.focus(); ta.select(); toast('Press and hold the message, then choose Copy.'); });
+    });
+  }
+  function installStmt() {
+    if (typeof _renderStatement !== 'function' || window._renderStatement._m) return;
+    var orig = window._renderStatement, origLoad = window._loadStatement;
+    window._renderStatement = function (contactId, contactName, invoices, payments, totals) {
+      lastStmt = { id: contactId, name: contactName, invoices: invoices || [], payments: payments || [], totals: totals }; stmtAge = '';
+      var r = orig.apply(this, arguments); if (isPhone()) safe(stmtPaint); return r;
+    };
+    window._renderStatement._m = true;
+    if (typeof origLoad === 'function') window._loadStatement = function (ids, name) { lastLoad = [ids, name]; return origLoad.apply(this, arguments); };
+  }
+
+  // ── Directory: a Call and a Mail button next to the number and the address (the boxes themselves are the portal's own) ──
+  function dirDecorate() {
+    $$('#dir-body tbody tr').forEach(function (tr) {
+      if (tr._m) return; tr._m = 1;
+      var pi = $('.dir-phone-inp', tr), ei = $('.dir-email-inp', tr);
+      function link(inp, cls, scheme, icn, lbl, clean) {
+        var a = document.createElement('a'); a.className = 'm-dir-go ' + cls; a.innerHTML = ic(icn); a.setAttribute('aria-label', lbl);
+        inp.parentNode.appendChild(a);
+        function upd() { var v = clean(inp.value.trim()); if (v) { a.href = scheme + v; a.style.display = ''; } else { a.removeAttribute('href'); a.style.display = 'none'; } }
+        inp.addEventListener('input', upd); upd();
+      }
+      if (pi) link(pi, 'call', 'tel:', 'phone', 'Call', function (v) { return v.replace(/[^\d+]/g, ''); });
+      if (ei) link(ei, 'mail', 'mailto:', 'mail', 'Email', function (v) { return /^[^\s@]+@[^\s@]+$/.test(v) ? v : ''; });
+    });
+  }
+  function installDir() {
+    if (typeof _renderDirTable !== 'function' || window._renderDirTable._m) return;
+    var orig = window._renderDirTable;
+    window._renderDirTable = function () { var r = orig.apply(this, arguments); if (isPhone()) safe(dirDecorate); return r; };
+    window._renderDirTable._m = true;
+  }
+
+  // ── Emails: this phone address has no route to the email log, so an empty log must say so instead of showing "0 sent" ──
+  function installEmails() {
+    if (typeof _renderEmailLog !== 'function' || window._renderEmailLog._m) return;
+    var orig = window._renderEmailLog;
+    window._renderEmailLog = function (body, messages) {
+      if (isPhone() && !(messages && messages.length) && body) {
+        body.innerHTML = '<div class="m-nolog"><div class="m-nolog-i">' + ic('mail') + '</div><b>The email log is not shown on this address</b>' +
+          '<p>Emails you send from the diary still go out as normal. Only this list of delivery results cannot be read from here.</p>' +
+          '<p>To see who got an email, open the diary at the computer address (ohmdeepcerts.github.io/gb-diary) in your phone\u2019s browser.</p></div>';
+        return;
+      }
+      return orig.apply(this, arguments);
+    };
+    window._renderEmailLog._m = true;
   }
 
   // ── Bottom bar, + button, menu ──────────────────────────────────────────────
@@ -1594,6 +1757,9 @@
     installSwipe();
     installPace();
     installMoney();
+    installStmt();
+    installDir();
+    installEmails();
     installResume();
     setInterval(chaseTick, 2000);
     setInterval(update, 500);

@@ -571,6 +571,96 @@
   .m-lb-bot a { color: #93c5fd; font-size: 13px; padding: 6px 10px; }
   @media (prefers-reduced-motion: reduce) { .m-ic-card, .m-age-bar button, .m-ring .fg { animation: none !important; } .m-ic-card { transition: none; } }
 
+  /* ── Statements, Emails and Directory: cards instead of wide tables (the portal's own boxes and buttons are kept) ── */
+  /* the portal's code uses colour names this page never defined, so cards, pills and the search list were see-through on a phone */
+  #view-statements, #view-emails, #view-directory { --surface: var(--bg2); --muted: var(--text2); --accent: #60a5fa; --text1: var(--text); --green: #22c55e; }
+  .m-hero-chips span { display: inline-flex; align-items: center; gap: 5px; min-height: 40px; padding: 0 14px; border-radius: 999px; border: 1px solid rgba(255,255,255,.2); background: rgba(255,255,255,.09); color: #fff; font-size: 14px; }
+  .m-hero-chips span b { font-size: 15px; }
+  #view-statements #stmt-contact-inp { min-height: 48px; border-radius: 14px; }
+  #view-statements .stmt-cd-item { min-height: 48px; padding: 10px 14px; }
+  #view-statements.m-stm #stmt-content > :not(#m-st) { display: none !important; }
+  #view-statements #stmt-agency-bar { padding: 4px 12px 8px; }
+  #view-statements #stmt-agency-bar .stmt-apill { min-height: 38px; padding: 0 14px; }
+  #m-st { padding: 8px 0 24px; display: flex; flex-direction: column; gap: 14px; }
+  .m-st-nm { margin-top: 2px; font-size: 20px; font-weight: 800; line-height: 1.2; overflow-wrap: anywhere; }
+  .m-st-cap { margin: -6px 0 12px; font-size: 14px; opacity: .78; }
+  .m-st-act { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .m-st-act > .wa { grid-column: 1 / -1; }
+  .m-st-act > .wa + :last-child, .m-st-act > :only-child { grid-column: 1 / -1; }
+  .m-st-act > * { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 52px; border-radius: 16px; border: 1px solid var(--border); background: var(--bg2); color: var(--text); font-size: 14px; font-weight: 800; text-decoration: none; }
+  .m-st-act .wa { background: rgba(37,211,102,.14); border-color: rgba(37,211,102,.5); }
+  .m-st-act .wa .m-ic { color: #25D366; }
+  .m-st-list { display: flex; flex-direction: column; gap: 12px; }
+  .m-st-list .m-ic-top { cursor: pointer; }
+  .m-pay { display: flex; flex-direction: column; gap: 8px; }
+  .m-pay-i { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 16px; background: var(--bg2); border: 1px solid var(--border); }
+  .m-pay-i > i { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 12px; background: rgba(34,197,94,.16); color: #22c55e; flex-shrink: 0; }
+  .m-pay-i div { flex: 1; min-width: 0; }
+  .m-pay-i b { display: block; font-size: 16px; font-variant-numeric: tabular-nums; }
+  .m-pay-i span { display: block; font-size: 12px; color: var(--text2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: capitalize; }
+  .m-pay-i em { font-style: normal; font-size: 13px; font-weight: 800; color: var(--text2); white-space: nowrap; }
+  .m-more { width: 100%; min-height: 48px; border-radius: 14px; border: 1px dashed var(--border); background: none; color: var(--text2); font-size: 14px; font-weight: 700; }
+  .m-hid { display: none !important; }
+  .m-st-foot { font-size: 12px; line-height: 1.45; color: var(--text3); padding: 0 4px; }
+
+  /* Emails: every message is a card (sender, subject, delivery) instead of a 700px-wide table */
+  #view-emails .email-stats { gap: 10px; padding: 12px 12px 0; }
+  #view-emails .email-card { min-width: 0; flex: 1 1 calc(50% - 5px); border-radius: 16px; padding: 12px 14px; }
+  #view-emails .email-card-val { font-size: 26px; font-variant-numeric: tabular-nums; }
+  #view-emails .email-spill { min-height: 36px; padding: 0 12px; font-size: 13px; border-radius: 999px; }
+  #view-emails .email-spill.active { background: #2563eb; border-color: #2563eb; color: #fff; }
+  #view-emails .email-filter-row { gap: 6px; }
+  #view-emails .email-tbl-wrap { padding: 0 12px; overflow-x: visible; }
+  #view-emails .email-table, #view-emails .email-table tbody { display: block; width: 100%; min-width: 0 !important; }
+  #view-emails .email-table thead { display: none; }
+  #view-emails .email-table tr.email-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "to to dt" "sb sb sb" "st op cl"; gap: 6px 14px; align-items: center; padding: 13px 14px; margin: 0 0 10px; background: var(--bg2); border: 1px solid var(--border); border-radius: 16px; box-shadow: var(--shadow); }
+  #view-emails .email-table tr.email-row.expanded { margin-bottom: 0; border-radius: 16px 16px 0 0; border-bottom-color: transparent; }
+  #view-emails .email-table tr.email-row > td { display: block; padding: 0; border: 0; min-width: 0; max-width: none !important; }
+  #view-emails .email-table tr.email-row > td:nth-child(1) { grid-area: dt; font-size: 12px; text-align: right; }
+  #view-emails .email-table tr.email-row > td:nth-child(2) { grid-area: to; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 700; }
+  #view-emails .email-table tr.email-row > td:nth-child(3) { grid-area: sb; color: var(--text2); font-size: 14px; line-height: 1.35; white-space: normal !important; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  #view-emails .email-table tr.email-row > td:nth-child(4) { grid-area: st; }
+  #view-emails .email-table tr.email-row > td:nth-child(5) { grid-area: op; font-size: 13px; text-align: right !important; }
+  #view-emails .email-table tr.email-row > td:nth-child(6) { grid-area: cl; font-size: 13px; text-align: right !important; }
+  #view-emails .email-table tr.email-row > td:nth-child(5)::before { content: "Opened "; color: var(--text3); font-size: 12px; }
+  #view-emails .email-table tr.email-row > td:nth-child(6)::before { content: "Clicked "; color: var(--text3); font-size: 12px; }
+  #view-emails .email-table tr.email-row > td[style*="opacity:.5"] { display: none; }
+  #view-emails .email-badge { padding: 4px 10px; font-size: 12px; border-radius: 999px; }
+  #view-emails .email-table tr.email-detail-row { display: block; margin: 0 0 10px; }
+  #view-emails .email-table tr.email-detail-row > td { display: block; padding: 12px 14px !important; background: var(--bg2); border: 1px solid var(--border); border-top: 0; border-radius: 0 0 16px 16px; }
+  #view-emails .email-excl-bar { padding: 10px 12px; }
+  #view-emails .email-pg-btn { min-height: 44px; }
+
+  #view-emails .m-nolog { display: flex; flex-direction: column; align-items: center; gap: 10px; margin: 24px 16px; padding: 28px 20px; text-align: center; border-radius: 22px; background: var(--bg2); border: 1px solid var(--border); }
+  #view-emails .m-nolog-i { display: grid; place-items: center; width: 54px; height: 54px; border-radius: 18px; background: rgba(96,165,250,.16); color: #60a5fa; }
+  #view-emails .m-nolog-i .m-ic { width: 28px; height: 28px; }
+  #view-emails .m-nolog b { font-size: 17px; }
+  #view-emails .m-nolog p { font-size: 14px; line-height: 1.5; color: var(--text2); }
+
+  /* Directory: one card per contact. The boxes are the portal's own (same Save, same WhatsApp), only laid out differently */
+  #view-directory #dir-body table, #view-directory #dir-body tbody { display: block; width: 100%; }
+  #view-directory #dir-body thead { display: none; }
+  #view-directory #dir-body tr { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px 10px; align-items: center; margin: 0 12px 12px; padding: 14px; background: var(--bg2); border: 1px solid var(--border) !important; border-radius: 20px; box-shadow: var(--shadow); }
+  #view-directory #dir-body td { display: block; padding: 0 !important; min-width: 0 !important; border: 0; }
+  #view-directory #dir-body td:nth-child(1) { grid-column: 1 / 3; }
+  #view-directory #dir-body td:nth-child(2) { grid-column: 3; justify-self: end; }
+  #view-directory #dir-body td:nth-child(3), #view-directory #dir-body td:nth-child(4) { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
+  #view-directory #dir-body td:nth-child(3)::before { content: "Phone"; flex: 0 0 100%; font-size: 12px; font-weight: 800; letter-spacing: .5px; text-transform: uppercase; color: var(--text3); }
+  #view-directory #dir-body td:nth-child(4)::before { content: "Email"; flex: 0 0 100%; font-size: 12px; font-weight: 800; letter-spacing: .5px; text-transform: uppercase; color: var(--text3); }
+  #view-directory #dir-body td:nth-child(5) { grid-column: 1; }
+  #view-directory #dir-body td:nth-child(6) { grid-column: 2; }
+  #view-directory #dir-body td:nth-child(7) { grid-column: 3; }
+  #view-directory #dir-body input { width: 100% !important; box-sizing: border-box; min-height: 46px; padding: 0 12px !important; border-radius: 12px !important; }
+  #view-directory #dir-body td:nth-child(3) input, #view-directory #dir-body td:nth-child(4) input { flex: 1 1 0; width: auto !important; min-width: 0; }
+  #view-directory #dir-body td:nth-child(1) input { font-weight: 800; }
+  #view-directory #dir-body .m-dir-go { display: inline-flex; align-items: center; justify-content: center; width: 46px; height: 46px; border-radius: 12px; background: var(--bg3); color: var(--text); text-decoration: none; flex-shrink: 0; }
+  #view-directory #dir-body .m-dir-go.call { background: rgba(34,197,94,.16); color: #22c55e; }
+  #view-directory #dir-body .m-dir-go.mail { background: rgba(96,165,250,.16); color: #60a5fa; }
+  #view-directory #dir-body .dir-save-btn { min-height: 44px; padding: 0 20px !important; border-radius: 12px !important; font-size: 15px !important; }
+  #view-directory #dir-body .ar-dir-btn { min-height: 40px; }
+  #view-directory #dir-body td:nth-child(5) a { min-height: 40px; padding: 0 14px !important; font-size: 13px !important; }
+  #view-directory .dir-count, #view-directory #dir-count { font-size: 13px; }
+
   /* ── A phone turned sideways: a thinner bottom bar so there is room for the jobs ── */
   @media (max-height: 500px) {
     #m-strip.on { display: none; }
