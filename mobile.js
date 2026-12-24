@@ -1870,13 +1870,14 @@
     day: '<svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>',
     all: '<svg viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>',
     eng: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5"/><circle cx="17.5" cy="9" r="2.5"/><path d="M17.5 14.5c2.4.2 4 1.7 4.5 4.5"/></svg>',
-    inv: '<svg viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></svg>'
+    inv: '<svg viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></svg>',
+    chase: '<svg viewBox="0 0 24 24"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/></svg>'
   };
   function build() {
     if ($('#m-bar')) return;
     var bar = document.createElement('div'); bar.id = 'm-bar';
     bar.innerHTML = '<button type="button" data-t="day">' + ICON.day + 'Daily</button><button type="button" data-t="all">' + ICON.all + 'All jobs</button>' +
-                    '<button type="button" data-t="eng">' + ICON.eng + 'By engineer</button><button type="button" data-t="inv">' + ICON.inv + 'Invoices</button>';
+                    '<button type="button" data-t="eng">' + ICON.eng + 'By engineer</button><button type="button" data-t="inv">' + ICON.inv + 'Invoices</button><button type="button" data-t="chase">' + ICON.chase + 'Chase</button>';
     document.body.appendChild(bar);
     var fab = document.createElement('button'); fab.id = 'm-fab'; fab.type = 'button'; fab.setAttribute('aria-label', 'Add job'); fab.textContent = '+';
     document.body.appendChild(fab);
@@ -1898,6 +1899,7 @@
       }
       else if (t === 'eng') { safe(function () { return switchView('day'); }); openEng(); }
       else if (t === 'inv') { closeEng(); safe(function () { switchView('invoices'); }); }
+      else if (t === 'chase') { closeEng(); safe(function () { switchView('chase'); }); }
       update();
     });
     fab.addEventListener('click', function () { safe(function () { openAddJob(); }); });
@@ -1946,6 +1948,7 @@
     body.classList.toggle('m-over', !!$('#jd-overlay.jd-open') || ($('#view-add') && $('#view-add').style.display !== 'none' && $('#view-add').style.display !== '') || !!$('#qb-overlay.qb-open'));
     var tab = '';
     if (id === 'view-invoices') tab = 'inv';
+    else if (id === 'view-chase') tab = 'chase';
     else if (id === 'view-day') tab = body.classList.contains('m-eng-open') ? 'eng' : (all ? 'all' : 'day');
     $$('#m-bar button').forEach(function (b) { b.classList.toggle('on', b.dataset.t === tab); });
     // a short date in the top bar (Wed 23 Dec) so it never gets cut off
