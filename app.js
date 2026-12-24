@@ -7242,6 +7242,9 @@ let _invJobDateCache = {};
 let _invContactCache = {};
 let _invWaLog        = (() => { try { return JSON.parse(localStorage.getItem('_invWaLog')||'{}'); } catch { return {}; } })();
 let _invEmailLog     = (() => { try { return JSON.parse(localStorage.getItem('_invEmailLog')||'{}'); } catch { return {}; } })();
+// "Last emailed" read back from the portal's own records (filled in by mobile.js). Kept apart from _invEmailLog on purpose:
+// _invEmailLog drives the delivery-status notes and the "emails pending" pill, which must only cover emails sent from THIS device.
+let _invEmailSeen    = (() => { try { return JSON.parse(localStorage.getItem('m_email_seen')||'{}'); } catch { return {}; } })();
 let _invDeliveryLog  = (() => { try { return JSON.parse(localStorage.getItem('_invDeliveryLog')||'{}'); } catch { return {}; } })();
 let _invOwnerMap     = (() => { try { return JSON.parse(localStorage.getItem('_invOwnerMap')||'{}'); } catch { return {}; } })();
 let _invOwnerFilter  = '';
@@ -7718,8 +7721,8 @@ function _buildInvBodyHTML() {
     if (dfrom && inv.dueAt && new Date(inv.dueAt) < dfrom) return false;
     if (dto   && inv.dueAt && new Date(inv.dueAt) > dto)   return false;
     if (_invChaseFilter === 'not-wa'    && _invWaLog[inv.id])    return false;
-    if (_invChaseFilter === 'not-email' && _invEmailLog[inv.id]) return false;
-    if (_invChaseFilter === 'not-both'  && (_invWaLog[inv.id] || _invEmailLog[inv.id])) return false;
+    if (_invChaseFilter === 'not-email' && (_invEmailLog[inv.id] || _invEmailSeen[inv.id])) return false;
+    if (_invChaseFilter === 'not-both'  && (_invWaLog[inv.id] || _invEmailLog[inv.id] || _invEmailSeen[inv.id])) return false;
     if (_invChaseFilter === 'wa-7d+') {
       const wa = _invWaLog[inv.id];
       if (wa && (Date.now() - new Date(wa.time).getTime()) < 7 * 86400000) return false;

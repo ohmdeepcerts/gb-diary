@@ -22,7 +22,7 @@
     var go = function () { if (decided) return; decided = true; location.replace(target); };
     var probe = document.createElement('link');
     probe.rel = 'stylesheet';
-    probe.href = WORKER + '/diary/mobile.css?v=20261224a';
+    probe.href = WORKER + '/diary/mobile.css?v=20261224b';
     probe.onload = go;
     probe.onerror = stay;
     document.head.appendChild(probe);
@@ -953,25 +953,26 @@
   }
   .qb-btn-row { display: flex; gap: 8px; flex-wrap: wrap; flex-shrink: 0; }
 </style>
-<link rel="stylesheet" href="mobile.css?v=20261224a">
+<link rel="stylesheet" href="mobile.css?v=20261224b">
 </head>
 <body data-theme="dark">
 
 <!-- ── LOGIN ── -->
 <div id="view-login" class="view">
   <div class="login-logo">GB Electrical <span>Diary</span></div>
-  <div class="login-box">
+  <form class="login-box" id="login-form" autocomplete="on" onsubmit="return false">
     <div class="fg">
-      <label class="fl">Email</label>
-      <input class="inp" type="email" id="inp-email" placeholder="you@gbelectricals.co.uk" autocomplete="email">
+      <label class="fl" for="inp-email">Email</label>
+      <input class="inp" type="email" id="inp-email" name="username" placeholder="you@gbelectricals.co.uk" autocomplete="username" inputmode="email" autocapitalize="none" autocorrect="off" spellcheck="false">
     </div>
     <div class="fg">
-      <label class="fl">Password</label>
-      <input class="inp" type="password" id="inp-pass" placeholder="••••••••" autocomplete="current-password">
+      <label class="fl" for="inp-pass">Password</label>
+      <input class="inp" type="password" id="inp-pass" name="password" placeholder="••••••••" autocomplete="current-password">
     </div>
     <div class="err-msg" id="login-err"></div>
-    <button class="btn-primary" id="btn-login" style="width:100%;padding:11px;font-size:14px">Sign In</button>
-  </div>
+    <button type="submit" class="btn-primary" id="btn-login" style="width:100%;padding:11px;font-size:14px">Sign In</button>
+  </form>
+  <script>document.getElementById("login-form").addEventListener("keydown",function(e){if(e.key==="Enter"&&e.target.id==="inp-email")e.preventDefault();},true);</script>
 </div>
 
 <!-- ── WEEK VIEW ── -->
@@ -1368,8 +1369,8 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 <script src="quote-header.js?v=20261223e"></script>
-<script src="app.js?v=20261223e"></script>
-<script src="mobile.js?v=20261224a"></script>
+<script src="app.js?v=20261224a"></script>
+<script src="mobile.js?v=20261224b"></script>
 <span id="email-sync-pill"></span>
 </body>
 </html>

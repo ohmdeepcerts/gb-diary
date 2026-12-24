@@ -2,8 +2,13 @@
    Every rule that changes how a screen looks is inside the phone block at the bottom, so computer screens are not touched.
    Phone = a narrow screen, or a phone turned sideways. The same test is used in mobile.js. */
 
+/* The "Keep me signed in" tick box on the sign-in screen (shown on every screen size) */
+.m-keep { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--text2); cursor: pointer; }
+.m-keep input { width: 20px; height: 20px; flex-shrink: 0; accent-color: var(--red); }
+.m-keep-n { font-size: 12px; line-height: 1.4; color: var(--text3); margin-top: -8px; }
+
 /* Phone-only parts stay hidden on a computer screen */
-#m-bar, #m-fab, #m-eng, #m-menu, #m-confirm, .m-menu-btn, .m-title, .m-date, .m-assign-btn, .m-inv-more { display: none; }
+#m-bar, #m-fab, #m-eng, #m-menu, #m-confirm, #m-ds, .m-menu-btn, .m-title, .m-date, .m-assign-btn, .m-inv-more { display: none; }
 
 @media (max-width: 700px), (max-height: 500px) and (pointer: coarse) {
   :root { --m-bar-h: calc(60px + env(safe-area-inset-bottom, 0px)); }
@@ -285,6 +290,48 @@
   #view-invoices .inv-detail-cell { display: block; padding: 12px; border-radius: 0 0 12px 12px; }
   #view-invoices .inv-detail-grid { grid-template-columns: 1fr 1fr; }
   #view-invoices .inv-detail-actions .inv-act-btn { min-height: 44px; display: inline-flex; align-items: center; font-size: 13px; }
+
+  /* ── Documents (PDF) and WhatsApp chase sheet ── */
+  #m-ds.on { display: flex; }
+  #m-ds { position: fixed; inset: 0; z-index: 5500; align-items: flex-end; justify-content: center; }
+  body.m-ds-open { overflow: hidden; }
+  .m-ds-back { position: absolute; inset: 0; background: rgba(0,0,0,.6); }
+  .m-ds-box { position: relative; width: 100%; max-height: 92dvh; display: flex; flex-direction: column; background: var(--bg2); border-radius: 18px 18px 0 0; padding: 0 16px calc(16px + env(safe-area-inset-bottom, 0px)); }
+  .m-ds-h { display: flex; align-items: center; gap: 10px; padding: 16px 0 10px; }
+  .m-ds-t { flex: 1; min-width: 0; font-size: 19px; font-weight: 800; color: var(--text); }
+  .m-ds-x { min-width: 44px; min-height: 44px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg3); color: var(--text); font-size: 17px; }
+  .m-ds-c { overflow-y: auto; -webkit-overflow-scrolling: touch; display: flex; flex-direction: column; gap: 10px; padding-bottom: 4px; }
+  .m-ds-wait { display: flex; align-items: center; gap: 12px; padding: 22px 4px; font-size: 16px; color: var(--text2); }
+  .m-spin { width: 22px; height: 22px; border-radius: 50%; border: 3px solid var(--border); border-top-color: var(--red); animation: m-spin .8s linear infinite; flex-shrink: 0; }
+  @keyframes m-spin { to { transform: rotate(360deg); } }
+  .m-ds-ok { font-size: 15px; font-weight: 700; color: #16a34a; padding: 2px 2px 0; }
+  .m-ds-err { font-size: 15px; line-height: 1.4; color: #ef4444; padding: 6px 2px; }
+  .m-ds-sub { font-size: 13px; line-height: 1.4; color: var(--text3); padding: 0 2px; }
+  .m-ds-btn { display: flex; align-items: center; justify-content: center; text-align: center; min-height: 52px; padding: 0 16px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg3); color: var(--text); font-size: 17px; font-weight: 800; text-decoration: none; width: 100%; }
+  .m-ds-btn.pri { background: var(--red); border-color: var(--red); color: #fff; }
+  .m-ds-btn.wa { background: #25D366; border-color: #1ebe5d; color: #fff; }
+  .m-ds-btn.sm { min-height: 44px; font-size: 15px; }
+  .m-ds-r { display: flex; gap: 10px; padding: 6px 2px; border-bottom: 1px solid var(--border); font-size: 15px; }
+  .m-ds-r span:first-child { width: 78px; flex-shrink: 0; color: var(--text3); }
+  .m-ds-r span:last-child { flex: 1; min-width: 0; color: var(--text); word-break: break-word; }
+  .m-ds-seg { display: flex; gap: 8px; }
+  .m-ds-seg button { flex: 1; min-height: 46px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg3); color: var(--text2); font-size: 14px; font-weight: 700; }
+  .m-ds-seg button.on { background: var(--bg); border-color: var(--red); color: var(--text); }
+  .m-ds-lbl { font-size: 13px; font-weight: 700; color: var(--text3); text-transform: uppercase; letter-spacing: .4px; padding: 4px 2px 0; }
+  #m-ch-msg { width: 100%; min-height: 150px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 16px; line-height: 1.4; font-family: inherit; resize: vertical; }
+  .m-ds-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .m-ds-chips button { min-height: 44px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg3); color: var(--text); font-size: 14px; font-weight: 700; }
+  .m-docs { margin-top: 6px; }
+  .m-docs-l { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+  .m-doc { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg3); }
+  .m-doc-i { flex: 1; min-width: 0; }
+  .m-doc-t { font-size: 15px; font-weight: 800; color: var(--text); }
+  .m-doc-t em { font-style: normal; font-weight: 700; font-size: 12px; color: var(--text3); text-transform: uppercase; margin-left: 6px; }
+  .m-doc-s { font-size: 13px; color: var(--text2); margin-top: 2px; }
+  .m-doc-b { min-width: 76px; min-height: 44px; border-radius: 10px; border: 1px solid var(--red); background: var(--red); color: #fff; font-size: 15px; font-weight: 800; }
+  .m-docs-n { font-size: 13px; color: var(--text3); padding: 2px; }
+  /* Copy PDF cannot put a PDF on an iPhone clipboard; Share / Save does that job instead */
+  [data-copypdf] { display: none !important; }
 
   /* ── A phone turned sideways: a thinner bottom bar so there is room for the jobs ── */
   @media (max-height: 500px) {
