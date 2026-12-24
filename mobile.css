@@ -8,7 +8,7 @@
 .m-keep-n { font-size: 12px; line-height: 1.4; color: var(--text3); margin-top: -8px; }
 
 /* Phone-only parts stay hidden on a computer screen */
-#m-bar, #m-fab, #m-eng, #m-menu, #m-confirm, #m-ds, .m-menu-btn, .m-title, .m-date, .m-assign-btn, .m-inv-more { display: none; }
+#m-bar, #m-fab, #m-eng, #m-strip, #m-menu, #m-confirm, #m-ds, .m-menu-btn, .m-title, .m-date, .m-assign-btn, .m-inv-more { display: none; }
 
 @media (max-width: 700px), (max-height: 500px) and (pointer: coarse) {
   :root { --m-bar-h: calc(60px + env(safe-area-inset-bottom, 0px)); }
@@ -22,14 +22,14 @@
   body.m-in .view:not(#view-login) { padding-bottom: var(--m-bar-h); }
 
   /* ── Top bar: logo, date arrows, search, menu ── */
-  .app-header { padding: calc(8px + env(safe-area-inset-top, 0px)) 10px 8px; gap: 6px; flex-wrap: nowrap; min-height: 52px; }
+  .app-header { padding: calc(8px + env(safe-area-inset-top, 0px)) 8px 8px; gap: 4px; flex-wrap: nowrap; min-height: 52px; }
   .app-header > * { display: none !important; }
   .app-header > .hdr-logo, .app-header > .nav-btn, .app-header > .m-date, .app-header > .btn-today,
   .app-header > .gs-open-btn, .app-header > .m-menu-btn, .app-header > .m-title, .app-header > .spacer { display: block !important; }
   .app-header > .m-menu-btn, .app-header > .gs-open-btn { display: inline-flex !important; align-items: center; justify-content: center; }
-  .app-header > .nav-btn, .app-header > .gs-open-btn, .app-header > .m-menu-btn { min-width: 42px; min-height: 42px; font-size: 18px; }
-  .app-header > .btn-today { min-height: 42px; padding: 0 12px; font-size: 12px; }
-  .app-header > .m-date { flex: 1; min-width: 0; font-size: 16px; font-weight: 800; color: var(--text); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .app-header > .nav-btn, .app-header > .gs-open-btn, .app-header > .m-menu-btn { min-width: 38px; min-height: 42px; padding-left: 0; padding-right: 0; font-size: 18px; }
+  .app-header > .btn-today { min-height: 42px; padding: 0 8px; font-size: 12px; }
+  .app-header > .m-date { flex: 1; min-width: 0; font-size: 15px; font-weight: 800; color: var(--text); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .app-header > .m-title { flex: 1; font-size: 16px; font-weight: 800; }
   .app-header > .spacer { flex: 1; }
   .app-header > .date-label ~ .spacer { display: none !important; }
@@ -333,8 +333,82 @@
   /* Copy PDF cannot put a PDF on an iPhone clipboard; Share / Save does that job instead */
   [data-copypdf] { display: none !important; }
 
+  /* ── Week strip on the Daily screen (tap a day, or swipe the list) ── */
+  #m-strip.on { display: block; padding: 6px 10px 0; }
+  .m-sc-r { display: flex; gap: 6px; }
+  .m-sc { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 6px 0 5px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg2); color: var(--text); }
+  .m-sc .w { font-size: 11px; font-weight: 700; color: var(--text3); text-transform: uppercase; }
+  .m-sc .n { font-size: 17px; font-weight: 800; line-height: 1.1; }
+  .m-sc .c { font-size: 11px; font-weight: 800; min-height: 14px; color: var(--text2); }
+  .m-sc .c.r { color: var(--red); }
+  .m-sc.t .n { color: var(--red); }
+  .m-sc.on { background: var(--red); border-color: var(--red); }
+  .m-sc.on .w, .m-sc.on .n, .m-sc.on .c, .m-sc.on .c.r { color: #fff; }
+  .m-sc-s { font-size: 13px; color: var(--text2); padding: 6px 4px 0; text-align: center; }
+  .m-sc-s b { color: var(--red); }
+
+  /* ── Month and Week screens ── */
+  #month-body.m-has .month-grid, #week-body.m-has .diary-grid { display: none; }
+  .m-cal { padding: 6px 8px 96px; }
+  .m-cal-h { display: grid; grid-template-columns: repeat(7, 1fr); text-align: center; font-size: 12px; font-weight: 700; color: var(--text3); padding: 4px 0; }
+  .m-cal-g { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+  .m-cc { min-height: 58px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg2); color: var(--text); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 4px 0; }
+  .m-cc .n { font-size: 15px; font-weight: 700; line-height: 1; }
+  .m-cc .c { font-size: 11px; font-weight: 800; min-width: 20px; padding: 1px 5px; border-radius: 10px; background: var(--bg3); color: var(--text); line-height: 1.3; }
+  .m-cc .dd { display: flex; gap: 3px; height: 7px; }
+  .m-cc.o { opacity: .45; }
+  .m-cc.t { border-color: var(--red); }
+  .m-cc.t .n { color: var(--red); }
+  .m-cal i.r, .m-cc i.r { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--red); }
+  .m-cal i.a, .m-cc i.a { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #f59e0b; }
+  .m-cal-s { font-size: 14px; color: var(--text2); padding: 12px 4px 2px; text-align: center; }
+  .m-cal b.r, .m-wc .s .r { color: var(--red); }
+  .m-cal b.a, .m-wc .s .a { color: #d97706; }
+  .m-cal-k { font-size: 12px; color: var(--text3); text-align: center; padding: 2px 4px; }
+  .m-wk { display: flex; flex-direction: column; gap: 8px; padding: 8px 10px 96px; }
+  .m-wc { text-align: left; padding: 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg2); color: var(--text); }
+  .m-wc.t { border-color: var(--red); }
+  .m-wc.none { opacity: .6; }
+  .m-wc .h { display: flex; align-items: center; gap: 8px; }
+  .m-wc .h b { font-size: 16px; flex: 1; min-width: 0; }
+  .m-wc .tg { font-size: 11px; font-weight: 800; color: #fff; background: var(--red); border-radius: 8px; padding: 2px 7px; }
+  .m-wc .k { font-size: 13px; font-weight: 700; color: var(--text2); }
+  .m-wc .s { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 6px 0 2px; font-size: 12px; font-weight: 700; color: var(--text2); }
+  .m-wc .l { display: flex; align-items: center; gap: 8px; font-size: 13px; padding: 3px 0; color: var(--text); }
+  .m-wc .l i { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+  .m-wc .l span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .m-wc .l em { font-style: normal; color: var(--text3); font-size: 12px; max-width: 38%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .m-wc .l.more { color: var(--text3); }
+
+  /* ── More on the job sheet: the work to be done, call / message / directions, change this job ── */
+  .m-desc { margin: 12px 0 0; padding: 12px; border-radius: 12px; background: var(--bg3); border: 1px solid var(--border); }
+  .m-desc-l { font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: .4px; color: var(--text3); }
+  .m-desc-t { margin-top: 4px; font-size: 15px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; color: var(--text); }
+  .m-qa { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0; }
+  .m-qa-b { flex: 1 1 calc(50% - 8px); min-height: 46px; display: flex; align-items: center; justify-content: center; border-radius: 12px; border: 1px solid var(--border); background: var(--bg3); color: var(--text); font-size: 15px; font-weight: 800; text-decoration: none; padding: 0 10px; }
+  .m-qa-b.wa { background: #25D366; border-color: #1ebe5d; color: #fff; }
+  .m-chg { margin-top: 14px; }
+  .m-chg-g { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 6px; }
+  .m-chg-g button { min-height: 46px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg3); color: var(--text); font-size: 15px; font-weight: 700; }
+  .m-chg-g .wide { grid-column: 1 / 3; }
+  #m-e-in { width: 100%; min-height: 48px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 16px; line-height: 1.4; font-family: inherit; }
+  textarea#m-e-in { min-height: 160px; resize: vertical; }
+  .m-ds-chips button.on { border-color: var(--red); background: var(--bg); }
+
+  /* ── Needs attention ── */
+  .m-att-s { border-top: 1px solid var(--border); padding-top: 10px; }
+  .m-att-s:first-child { border-top: 0; padding-top: 0; }
+  .m-att-h { display: flex; align-items: center; gap: 8px; font-size: 16px; color: var(--text); }
+  .m-att-h span { background: var(--red); color: #fff; border-radius: 10px; padding: 1px 8px; font-size: 13px; font-weight: 800; }
+  .m-att-r { display: block; width: 100%; text-align: left; padding: 10px 12px; margin-top: 8px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg3); color: var(--text); }
+  .m-att-r .t { font-weight: 800; font-size: 15px; }
+  .m-att-r .s { font-size: 13px; color: var(--text2); margin-top: 2px; }
+  .m-att-r .d { font-size: 12px; font-weight: 700; color: var(--text3); margin-top: 3px; }
+  .m-att-show { margin-top: 8px; width: 100%; min-height: 44px; border-radius: 10px; border: 1px dashed var(--border); background: none; color: var(--text2); font-size: 14px; font-weight: 700; }
+
   /* ── A phone turned sideways: a thinner bottom bar so there is room for the jobs ── */
   @media (max-height: 500px) {
+    #m-strip.on { display: none; }
     :root { --m-bar-h: calc(46px + env(safe-area-inset-bottom, 0px)); }
     #m-bar button { flex-direction: row; gap: 6px; font-size: 13px; }
     #m-bar svg { width: 20px; height: 20px; }

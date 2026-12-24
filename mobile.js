@@ -56,7 +56,8 @@
   async function refreshSheet(jobId) {
     var modal = $('#jd-modal');
     if (!modal) return;
-    try { var d = await api.getJob(jobId); modal.innerHTML = ''; modal.appendChild(buildJobDetail(d, jobId)); } catch (e) { /* leave the sheet as it is */ }
+    var y = modal.scrollTop;
+    try { var d = await api.getJob(jobId); modal.innerHTML = ''; modal.appendChild(buildJobDetail(d, jobId)); modal.scrollTop = y; } catch (e) { /* leave the sheet as it is */ }
   }
   // The day an engineer is given a job for = the day on screen, like dragging a job to an engineer on a computer.
   // (On All jobs every job keeps its own date.)
@@ -112,7 +113,10 @@
           if (typeof engId === 'string' && assignCtx && assignCtx.jobId === jobId && assignCtx.date) date = assignCtx.date;
           var hit = findJob(jobId), sheetOn = !!$('#jd-overlay.jd-open') && sheetRef() !== 'this job';
           var ref = (sheetOn ? sheetRef() : hit && hit.job.job_no) || 'this job', text;
-          if (engId === undefined) text = 'Move <b>' + esc(ref) + '</b> to <b>' + esc(shortDay(date)) + '</b>?';
+          if (engId === undefined) {
+            var curE = sheetOn ? sheetField('engineer') : (hit && hit.eng) || '';
+            text = 'Move <b>' + esc(ref) + '</b> to <b>' + esc(shortDay(date)) + '</b>?' + (curE && curE !== '\u2014' && curE !== 'Unassigned' ? ' <b>' + esc(curE) + '</b>\u2019s app will be told.' : '');
+          }
           else if (engId === null) text = 'Take <b>' + esc(ref) + '</b> off its engineer and leave it unassigned?';
           else {
             var cur = sheetOn ? sheetField('engineer') : (hit && hit.eng) || '', nm = engName(engId);
@@ -165,7 +169,24 @@
     if (qd) { e.stopImmediatePropagation(); e.preventDefault(); quoteForJob(qd.dataset.quoteDl); return; }
     // WhatsApp chase: its own sheet (the message is typed into WhatsApp for you, and the chase is noted on the job)
     var wab = t.closest('.inv-wa-btn');
-    if (wab) { e.stopImmediatePropagation(); e.preventDefault(); chaseSheet(wab); return; }
+    if (wab) {
+      e.stopImmediatePropagation(); e.preventDefault();
+      var wNo = wab.dataset.waInvno || '', isCr = /^INV-CR/i.test(wNo);
+      if (isCr || !(parseFloat(wab.dataset.waBal || 0) > 0)) { toast((wNo || 'This invoice') + (isCr ? ' is a credit note, so there is nothing to chase.' : ' has nothing left to pay, so there is nothing to chase.')); return; }
+      chaseSheet(wab); return;
+    }
+
+    // Adding a note to a job (it goes on the job's timeline for everyone to read)
+    var nb = t.closest('#jd-modal .jd-btn-primary');
+    if (nb && /\+ Add Note/.test(nb.textContent)) {
+      if (nb.dataset.mOk) { delete nb.dataset.mOk; return; }
+      var nta = nb.parentNode && $('textarea', nb.parentNode), ntx = nta ? nta.value.trim() : '';
+      if (!ntx) return;                                    // nothing typed: the app ignores the tap anyway
+      e.stopImmediatePropagation(); e.preventDefault();
+      var nOk = await mConfirm({ title: 'Add this note?', html: rowsHtml([['Job', sheetRef()], ['Note', ntx.length > 200 ? ntx.slice(0, 200) + '\u2026' : ntx]]), yes: 'Yes, add it', no: 'Not yet' });
+      if (nOk) { nb.dataset.mOk = '1'; nb.click(); }
+      return;
+    }
 
     // Invoice: Email invoice (messages the client)
     var inv = t.closest('.inv-email-btn');
@@ -457,7 +478,7 @@
     var orig = window.buildJobDetail;
     window.buildJobDetail = function (data, jobId) {
       var frag = orig.apply(this, arguments);
-      if (isPhone()) safe(function () { addDocs(frag, data || {}, jobId); });
+      if (isPhone()) { safe(function () { addDocs(frag, data || {}, jobId); }); safe(function () { addTools(frag, data || {}, jobId); }); }
       return frag;
     };
     window.buildJobDetail._m = true;
@@ -573,6 +594,7 @@
     var sibs = !wa ? [] : _invAllItems.filter(function (i) {
       if (i.id === main.id) return false;
       var st = i.effectiveStatus || (i.settled ? 'paid' : 'current'); if (st === 'paid' || st === 'draft') return false;
+      if (/^INV-CR/i.test(i.invoiceNo || '') || !(Math.max(0, i.balance || i.total || 0) > 0)) return false;      // a credit note is not something to chase
       var live = i.jobId ? ((_invContactCache[i.jobId] || {}).phone || '') : '';
       return ukPhone(live || i.contactPhone) === wa;
     }).map(chaseItem);
@@ -790,6 +812,367 @@
     setTimeout(flushNotes, 4000);
   }
 
+  // ── Phone: refresh less often, and not at all while the phone is asleep ────
+  // The week is about 170 KB. On a computer it is fetched every 20 s; a phone does it every 45 s and skips it while the screen is off
+  // (coming back to the app already refreshes everything at once, see installResume).
+  function installPace() {
+    var setIv = function () { safe(function () { _refreshInterval = isPhone() ? 45 : 20; }); };
+    setIv();
+    if (MQ.addEventListener) MQ.addEventListener('change', setIv);
+    if (typeof silentRefresh === 'function' && !window.silentRefresh._m) {
+      var orig = window.silentRefresh;
+      window.silentRefresh = function () { if (isPhone() && document.hidden) return Promise.resolve(); return orig.apply(this, arguments); };
+      window.silentRefresh._m = true;
+    }
+  }
+
+  // ── The job sheet on a phone: the work to be done, call / message / directions, and changing the job ──
+  var IOS = /iPhone|iPod|iPad/.test(navigator.userAgent || '') || (/Macintosh/.test(navigator.userAgent || '') && navigator.maxTouchPoints > 1);
+  function mapsUrl(addr) { return (IOS ? 'https://maps.apple.com/?q=' : 'https://www.google.com/maps/search/?api=1&query=') + encodeURIComponent(addr); }
+  function longDay(iso) { var t = new Date(iso + 'T12:00:00'); return isNaN(t.getTime()) ? String(iso || '') : t.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }); }
+  function rowsHtml(rows) { return rows.filter(function (r) { return r[1] !== '' && r[1] != null; }).map(function (r) { return '<div class="r"><span>' + esc(r[0]) + '</span><span>' + esc(r[1]) + '</span></div>'; }).join(''); }
+  var edited = false;                                     // something was changed from a job sheet, so the lists behind it are out of date
+  async function afterEdit(jobId, what) {
+    edited = true;
+    safe(function () { clearCache(); });
+    safe(function () { setStatus(what + ' \u00b7 ' + now()); });
+    await refreshSheet(jobId);
+  }
+  // The lists behind a closed job sheet: bring them up to date once, keeping the place in a long list
+  function refreshAfterEdit() {
+    safe(function () {
+      if (!$('#view-day.active')) { if ($('#view-month.active, #view-week.active')) silentRefresh(); return; }
+      var sc = $('#view-day .body'), y = sc ? sc.scrollTop : 0;
+      var back = function () { if (sc) sc.scrollTop = y; };
+      if (_atMode === 'all') Promise.resolve(loadAllTimeView()).then(back);
+      else if (_atMode === 'failed') Promise.resolve(loadFailedJobsView()).then(back);
+      else silentRefresh();
+    });
+  }
+  function installSheetClose() {
+    if (typeof closeJobDetail !== 'function' || window.closeJobDetail._m) return;
+    var orig = window.closeJobDetail;
+    window.closeJobDetail = function () { var r = orig.apply(this, arguments); if (edited) { edited = false; refreshAfterEdit(); } return r; };
+    window.closeJobDetail._m = true;
+  }
+
+  // One small form in the bottom sheet: Save asks "are you sure?" (showing before and after), then saves and refreshes the job sheet
+  function formSheet(o) {
+    var sh = dsOpen(o.title, (o.sub ? '<div class="m-ds-sub">' + o.sub + '</div>' : '') + o.body +
+      '<div class="m-ds-err" id="m-e-err" style="display:none"></div><button type="button" class="m-ds-btn pri" id="m-e-save">' + esc(o.save || 'Save') + '</button>');
+    if (!sh) return null;
+    var btn = $('#m-e-save', sh.root), err = $('#m-e-err', sh.root);
+    sh.fail = function (msg) { err.textContent = msg || ''; err.style.display = msg ? 'block' : 'none'; };
+    btn.onclick = async function () {
+      sh.fail('');
+      var p = o.prepare(sh);
+      if (!p) return;
+      if (p.error) { sh.fail(p.error); return; }
+      if (p.same) { sh.close(); return; }
+      if (!p.noConfirm && !(await mConfirm(p.confirm))) return;
+      var label = btn.textContent; btn.disabled = true; btn.textContent = 'Saving\u2026';
+      try { await p.run(); }
+      catch (e) {
+        btn.disabled = false; btn.textContent = label;
+        var msg = String((e && e.message) || '');
+        if (/^Cancelled/.test(msg)) return;                                  // said no to the box that asks before moving a job
+        sh.fail('Not saved: ' + (msg || 'the portal did not accept it') + '. Nothing was changed.');
+        return;
+      }
+      sh.close(); await afterEdit(o.jobId, p.done); toast(p.done + ' \u2713');
+    };
+    return sh;
+  }
+  var DESC_BAD = /\u00a3|(?:\+\s?44|\b0)\s?\d[\d\s]{8,}/;      // a price, or a phone number
+  function editSheet(kind, data, jobId) {
+    var job = data.job || {}, ref = job.job_no || sheetRef(), fresh = function () { return $('#m-e-in'); };
+    if (kind === 'time') {
+      var cur = safe(function () { return jobTime(job); }, '') || '';
+      var slots = safe(function () { return _jobOptions.timeslots; }, null) || ['9-11', '11-1', '1-3', '3-5'];
+      var cached = findJob(jobId); var jb = cached && cached.job && cached.job.visit_plan ? cached.job : job;     // an extra visit keeps its own time
+      var sh = formSheet({ title: 'Change time', jobId: jobId, sub: esc(ref) + ' \u00b7 now ' + (cur ? esc(cur) : 'no time set'), save: 'Save time',
+        body: '<div class="m-ds-chips" id="m-e-chips">' + slots.map(function (s) { return '<button type="button" data-v="' + esc(s) + '">' + esc(s) + '</button>'; }).join('') + '</div>' +
+              '<div class="m-ds-lbl">Or type a time</div><input type="text" id="m-e-in" maxlength="32" placeholder="e.g. 9-11 or 2pm" value="' + esc(cur) + '">',
+        prepare: function () {
+          var v = fresh().value.trim();
+          if (v === cur) return { same: true };
+          return { done: v ? 'Time changed to ' + v : 'Time cleared', confirm: { title: 'Change the time?', html: rowsHtml([['Job', ref], ['Time', (cur || 'none') + ' \u2192 ' + (v || 'none')]]), yes: 'Yes, change it', no: 'Not yet' },
+                   run: function () { return api.updateTime(jb, v); } };
+        } });
+      if (sh) $('#m-e-chips', sh.root).onclick = function (e) { var b = e.target.closest('button'); if (b) { fresh().value = b.dataset.v; } };
+    } else if (kind === 'amount') {
+      var was = job.price != null && job.price !== '' ? Number(job.price) : null, inv = Number((data.billing && data.billing.invoiced) || 0);
+      formSheet({ title: 'Change amount', jobId: jobId, sub: esc(ref) + ' \u00b7 now ' + (was ? money(was) : 'no amount'), save: 'Save amount',
+        body: '<div class="m-ds-lbl">Amount (\u00a3)</div><input type="number" id="m-e-in" inputmode="decimal" min="0" step="0.01" placeholder="0.00" value="' + (was != null ? esc(was) : '') + '">' +
+              (inv > 0 ? '<div class="m-ds-sub">This job already has invoices (' + money(inv) + '). Changing the amount here changes the job\u2019s price only, not the invoices.</div>' : ''),
+        prepare: function () {
+          var raw = fresh().value.trim(), v = parseFloat(raw);
+          if (raw === '' || isNaN(v) || v < 0) return { error: 'Type an amount of 0 or more.' };
+          if (was != null && Math.abs(v - was) < 0.005) return { same: true };
+          return { done: 'Amount changed to ' + money(v), confirm: { title: 'Change the amount?', html: rowsHtml([['Job', ref], ['Amount', (was != null ? money(was) : 'none') + ' \u2192 ' + money(v)]]), yes: 'Yes, change it', no: 'Not yet' },
+                   run: function () { return api.updateAmount(jobId, v); } };
+        } });
+    } else if (kind === 'desc') {
+      var d0 = String(job.description || '').trim();
+      formSheet({ title: 'Change description', jobId: jobId, sub: esc(ref) + ' \u00b7 the work to be done. Engineers read this, so no price, client name or phone number.', save: 'Save description',
+        body: '<textarea id="m-e-in" rows="8" placeholder="What needs doing">' + esc(d0) + '</textarea>',
+        prepare: function () {
+          var v = fresh().value.trim();
+          if (v === d0) return { same: true };
+          if (DESC_BAD.test(v) && !DESC_BAD.test(d0)) return { error: 'A price or a phone number does not go in the description. Take it out and save again.' };
+          return { done: 'Description saved', confirm: { title: 'Change the description?', html: rowsHtml([['Job', ref], ['New', v ? (v.length > 160 ? v.slice(0, 160) + '\u2026' : v) : '(empty)']]), yes: 'Yes, save it', no: 'Not yet' },
+                   run: function () { return api.updateNotes(jobId, job, v).then(function () { safe(function () { _jobDescOverride[jobId] = v; }); }); } };
+        } });
+    } else if (kind === 'day') {
+      var d1 = String(job.scheduled_date || '').slice(0, 10), t0 = todayISO();
+      var sh2 = formSheet({ title: 'Move to another day', jobId: jobId, sub: esc(ref) + ' \u00b7 now ' + (d1 ? esc(longDay(d1)) : 'no date'), save: 'Move job',
+        body: '<div class="m-ds-chips" id="m-e-chips"><button type="button" data-v="' + t0 + '">Today</button><button type="button" data-v="' + addDays(t0, 1) + '">Tomorrow</button><button type="button" data-v="' + addDays(d1 || t0, 7) + '">A week later</button></div>' +
+              '<div class="m-ds-lbl">Or pick a day</div><input type="date" id="m-e-in" value="' + esc(d1) + '">',
+        prepare: function () {
+          var v = fresh().value;
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return { error: 'Pick a day.' };
+          if (v === d1) return { same: true };
+          // api.reschedule asks "Move JOB to <day>? <engineer>'s app will be told" itself, so there is no second box here
+          return { noConfirm: true, done: 'Moved to ' + shortDay(v), run: function () { return api.reschedule(jobId, v); } };
+        } });
+      if (sh2) $('#m-e-chips', sh2.root).onclick = function (e) { var b = e.target.closest('button'); if (b) { fresh().value = b.dataset.v; } };
+    }
+  }
+  async function toggleConfirmed(data, jobId) {
+    var job = data.job || {}, was = !!job.confirmed, ref = job.job_no || sheetRef();
+    if (!(await mConfirm({ title: 'Are you sure?', html: '<b>' + esc(ref) + '</b> will be marked <b>' + (was ? 'unconfirmed' : 'confirmed') + '</b>.', yes: 'Yes, do it' }))) return;
+    try { await api.setConfirmed(jobId, !was); await afterEdit(jobId, was ? 'Unconfirmed' : 'Confirmed'); toast(was ? 'Marked unconfirmed \u2713' : 'Marked confirmed \u2713'); }
+    catch (e) { toast('Not saved: ' + ((e && e.message) || 'the portal did not accept it')); }
+  }
+
+  // A message to the client, ready typed in WhatsApp. Nothing is written to the portal: you press Send in WhatsApp yourself.
+  function clientWa(data) {
+    var job = data.job || {}, phone = safe(function () { return jobPhone(job); }, '') || '', wa = ukPhone(phone);
+    var name = safe(function () { return jobCustomer(job); }, '') || 'there', addr = safe(function () { return jobAddr(job); }, ''), date = String(job.scheduled_date || '').slice(0, 10), time = safe(function () { return jobTime(job); }, '');
+    var at = addr ? ' at *' + addr + '*' : '', when = date ? ' on *' + longDay(date) + '*' + (time ? ' between *' + time + '*' : '') : '';
+    var hi = 'Hi ' + name + ', this is GB Electrical \ud83d\udc4b\n\n', bye = '\n\nThank you,\nGB Electrical Team';
+    var T = [
+      ['Confirm visit', hi + 'Just confirming our visit' + at + when + '. Please let us know if that is no longer suitable.' + bye],
+      ['On our way', hi + 'Our engineer is on the way' + at + ' and will be with you shortly.' + bye],
+      ['Running late', hi + 'Our engineer is running a little late' + at + '. We are sorry for the delay and will be with you as soon as we can.' + bye],
+      ['Need access', hi + 'Our engineer needs access' + at + when + '. Could you let us know when someone will be there, or how to get in?' + bye]
+    ], pick = 0;
+    var sh = dsOpen('Message the client', '');
+    if (!sh) return;
+    sh.body.innerHTML = '<div class="m-ds-r"><span>Client</span><span>' + esc(name) + '</span></div><div class="m-ds-r"><span>Phone</span><span>' + (phone ? esc(phone) : 'no number on file') + '</span></div>' +
+      '<div class="m-ds-lbl">Message</div><div class="m-ds-chips" id="m-w-t">' + T.map(function (t, i) { return '<button type="button" data-i="' + i + '"' + (i === 0 ? ' class="on"' : '') + '>' + esc(t[0]) + '</button>'; }).join('') + '</div>' +
+      '<textarea id="m-ch-msg" rows="7"></textarea>' +
+      (wa ? '<a class="m-ds-btn wa" id="m-w-go" target="_blank" rel="noopener">Open WhatsApp</a><div class="m-ds-sub">WhatsApp opens with this message already typed. You press Send there.</div>'
+          : '<button type="button" class="m-ds-btn wa" id="m-w-go">Copy the message</button><div class="m-ds-sub">There is no usable phone number on this job, so the message is copied for you to paste.</div>');
+    var ta = $('#m-ch-msg', sh.root), go = $('#m-w-go', sh.root);
+    function link() { if (wa) go.href = 'https://wa.me/' + wa + '?text=' + encodeURIComponent(ta.value); }
+    function set(i) { pick = i; ta.value = T[i][1]; $$('#m-w-t button', sh.root).forEach(function (b) { b.classList.toggle('on', Number(b.dataset.i) === i); }); link(); }
+    $('#m-w-t', sh.root).onclick = function (e) { var b = e.target.closest('button'); if (b) set(Number(b.dataset.i)); };
+    ta.addEventListener('input', link);
+    if (!wa) go.onclick = function () {
+      var p = navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(ta.value) : Promise.reject();
+      Promise.resolve(p).then(function () { toast('Message copied.'); }, function () { ta.focus(); ta.select(); toast('Press and hold the message, then choose Copy.'); });
+    };
+    set(0);
+  }
+
+  function addTools(frag, data, jobId) {
+    var body = frag.querySelector('.jd-body'); if (!body) return;
+    var job = data.job || {}, grid = $('.jd-info-grid', body), act = $('.jd-actions', body); if (!grid) return;
+    var mk = function (cls, html) { var d = document.createElement('div'); d.className = cls; d.innerHTML = html; return d; };
+    var anchor = grid;
+    // the work to be done (the sheet's heading only shows the title)
+    var desc = String(job.description || '').trim(), title = String(job.title || '').trim();
+    if (desc && desc !== title) {
+      var d = mk('m-desc', '<div class="m-desc-l">Work to be done</div><div class="m-desc-t"></div>'); $('.m-desc-t', d).textContent = desc;
+      anchor.parentNode.insertBefore(d, anchor.nextSibling); anchor = d;
+    }
+    // call / message / directions
+    var phone = safe(function () { return jobPhone(job); }, '') || '', addr = safe(function () { return jobAddr(job); }, '') || '';
+    var btns = (phone ? '<a class="m-qa-b" href="tel:' + esc(String(phone).replace(/[^\d+]/g, '')) + '">Call</a>' : '') +
+               (phone ? '<button type="button" class="m-qa-b wa" data-q="wa">WhatsApp</button>' : '') +
+               (addr ? '<a class="m-qa-b" href="' + esc(mapsUrl(addr)) + '" target="_blank" rel="noopener">Directions</a><button type="button" class="m-qa-b" data-q="copy">Copy address</button>' : '');
+    if (btns) {
+      var qa = mk('m-qa', btns); anchor.parentNode.insertBefore(qa, anchor.nextSibling);
+      qa.onclick = function (e) {
+        var b = e.target.closest('button[data-q]'); if (!b) return;
+        if (b.dataset.q === 'wa') clientWa(data);
+        else { var p = navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(addr) : Promise.reject(); Promise.resolve(p).then(function () { toast('Address copied.'); }, function () { toast('Could not copy. Press and hold the address instead.'); }); }
+      };
+    }
+    // change this job
+    if (act) {
+      var ch = mk('m-chg', '<div class="jd-section-title">Change this job</div><div class="m-chg-g">' +
+        '<button type="button" data-k="time">Time</button><button type="button" data-k="amount">Amount</button><button type="button" data-k="desc">Description</button><button type="button" data-k="day">Move to another day</button>' +
+        '<button type="button" data-k="conf" class="wide">' + (job.confirmed ? 'Mark as unconfirmed' : 'Mark as confirmed') + '</button></div>');
+      act.parentNode.insertBefore(ch, act.nextSibling);
+      ch.onclick = function (e) { var b = e.target.closest('button[data-k]'); if (!b) return; if (b.dataset.k === 'conf') toggleConfirmed(data, jobId); else editSheet(b.dataset.k, data, jobId); };
+    }
+  }
+
+  // ── Month and Week as real phone screens ────────────────────────────────────
+  var NOT_OPEN = { cancelled: 1, failed: 1, cannot_access: 1, closed: 1, paid: 1, invoiced: 1, completed: 1, engineer_completed: 1 };     // jobs that no longer need arranging
+  function paintMonth() {
+    var body = $('#month-body'); if (!body) return;
+    var grid = $('.month-grid', body); if (!grid) return;
+    $$('.m-cal', body).forEach(function (n) { n.remove(); });
+    var y = curMonth.year, m = curMonth.month, start = mondayOf(isoOf(new Date(y, m - 1, 1))), orig = $$('.month-cell', grid), today = todayISO();
+    var tot = 0, tun = 0, tuc = 0;
+    var cells = orig.map(function (c, i) {
+      var iso = addDays(start, i), dt = new Date(iso + 'T12:00:00'), inM = dt.getMonth() + 1 === m;
+      var js = jobsForDate(iso).filter(function (j) { return jobStatus(j) !== 'cancelled'; });
+      var un = js.filter(function (j) { return !(j._eng && j._eng.id) && !NOT_OPEN[jobStatus(j)]; }).length, uc = js.filter(function (j) { return jobConfirmed(j) === false && !NOT_OPEN[jobStatus(j)]; }).length;
+      if (inM) { tot += js.length; tun += un; tuc += uc; }
+      return '<button type="button" class="m-cc' + (inM ? '' : ' o') + (iso === today ? ' t' : '') + '" data-i="' + i + '"><span class="n">' + dt.getDate() + '</span>' + (js.length ? '<span class="c">' + js.length + '</span>' : '') +
+        (un || uc ? '<span class="dd">' + (un ? '<i class="r"></i>' : '') + (uc ? '<i class="a"></i>' : '') + '</span>' : '') + '</button>';
+    });
+    var w = document.createElement('div'); w.className = 'm-cal';
+    w.innerHTML = '<div class="m-cal-h">' + ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(function (d) { return '<span>' + d + '</span>'; }).join('') + '</div><div class="m-cal-g">' + cells.join('') + '</div>' +
+      '<div class="m-cal-s">' + tot + (tot === 1 ? ' job' : ' jobs') + ' this month' + (tun ? ' \u00b7 <b class="r">' + tun + ' not assigned</b>' : '') + (tuc ? ' \u00b7 <b class="a">' + tuc + ' not confirmed</b>' : '') + '</div>' +
+      '<div class="m-cal-k"><i class="r"></i> not assigned &nbsp; <i class="a"></i> not confirmed &nbsp; Tap a day to open it</div>';
+    w.onclick = function (e) { var b = e.target.closest('.m-cc'); if (b && orig[b.dataset.i]) orig[b.dataset.i].click(); };
+    body.appendChild(w); body.classList.add('m-has');
+  }
+  function slotKey(j) { var m = /\d+/.exec(String(j.timeslot || '')); return m ? Number(m[0]) : 99; }     // "9-11" -> 9, no time -> last
+  function paintWeek(lanes) {
+    var body = $('#week-body'); if (!body || !$('.diary-grid', body)) return;
+    $$('.m-wk', body).forEach(function (n) { n.remove(); });
+    var days = weekDays(curWeek), today = todayISO(), hdrs = $$('.day-hdr', body), html = '';
+    days.forEach(function (iso, di) {
+      var js = [], seen = {};
+      (lanes || []).forEach(function (lane) {
+        var a = !!(lane.engineer && lane.engineer.id);
+        ((lane.days && lane.days[di] && lane.days[di].jobs) || []).forEach(function (j) { if (seen[j.id] || jobStatus(j) === 'cancelled') return; seen[j.id] = 1; js.push({ j: j, a: a, eng: a ? (lane.engineer.name || '') : '' }); });
+      });
+      js.sort(function (p, q) { return slotKey(p.j) - slotKey(q.j) || String(p.j.job_no).localeCompare(String(q.j.job_no)); });
+      var un = js.filter(function (x) { return !x.a && !NOT_OPEN[jobStatus(x.j)]; }).length, uc = js.filter(function (x) { return jobConfirmed(x.j) === false && !NOT_OPEN[jobStatus(x.j)]; }).length;
+      var sum = js.reduce(function (s, x) { return s + (Number(x.j.price) || 0); }, 0);
+      var lines = js.slice(0, 4).map(function (x) {
+        return '<div class="l"><i style="background:' + (STATUS_COLORS[jobStatus(x.j)] || '#888') + '"></i><span>' + esc(String(x.j.job_no || '').replace('JOB-', '#') + ' ' + (String(x.j.title || '').trim() !== '-' && x.j.title ? x.j.title : String(x.j.description || '').split('\n')[0])) + '</span><em>' + esc(x.eng || 'not assigned') + '</em></div>';
+      }).join('') + (js.length > 4 ? '<div class="l more">+' + (js.length - 4) + ' more</div>' : '');
+      html += '<button type="button" class="m-wc' + (iso === today ? ' t' : '') + (js.length ? '' : ' none') + '" data-i="' + di + '"><div class="h"><b>' + esc(shortDay(iso)) + '</b>' + (iso === today ? '<span class="tg">Today</span>' : '') + '<span class="k">' + (js.length ? js.length + (js.length === 1 ? ' job' : ' jobs') : 'free') + '</span></div>' +
+        (js.length ? '<div class="s">' + (un ? '<span class="r">' + un + ' not assigned</span>' : '') + (uc ? '<span class="a">' + uc + ' not confirmed</span>' : '') + (sum ? '<span>' + money(sum) + '</span>' : '') + '</div>' + lines : '') + '</button>';
+    });
+    var w = document.createElement('div'); w.className = 'm-wk'; w.innerHTML = html;
+    w.onclick = function (e) { var b = e.target.closest('.m-wc'); if (b && hdrs[b.dataset.i]) hdrs[b.dataset.i].click(); };
+    body.appendChild(w); body.classList.add('m-has');
+  }
+  function installCalendars() {
+    if (typeof renderMonth === 'function' && !window.renderMonth._m) {
+      var om = window.renderMonth;
+      window.renderMonth = function () { var r = om.apply(this, arguments); if (isPhone()) safe(paintMonth); return r; };
+      window.renderMonth._m = true;
+    }
+    if (typeof renderWeek === 'function' && !window.renderWeek._m) {
+      var ow = window.renderWeek;
+      window.renderWeek = function (lanes) { var r = ow.apply(this, arguments); if (isPhone()) safe(function () { paintWeek(lanes); }); return r; };
+      window.renderWeek._m = true;
+    }
+  }
+
+  // ── The week strip on the Daily screen, and swiping between days ────────────
+  var stripSig = '';
+  function paintStrip() {
+    var host = $('#m-strip'); if (!host) return;
+    var on = isPhone() && !!$('#view-day.active') && !safe(function () { return _inAllTimeView || _atMode; }, false) && !!safe(function () { return user; }, null);
+    host.classList.toggle('on', on);
+    if (!on) { stripSig = ''; return; }
+    var cd = curDate, mon = mondayOf(cd), lanes = cache[mon], days = weekDays(mon), today = todayISO(), html = '', sum = '';
+    var info = days.map(function (iso, di) {
+      if (!Array.isArray(lanes)) return null;
+      var js = [], seen = {};
+      lanes.forEach(function (lane) { var a = !!(lane.engineer && lane.engineer.id); ((lane.days && lane.days[di] && lane.days[di].jobs) || []).forEach(function (j) { if (seen[j.id] || jobStatus(j) === 'cancelled') return; seen[j.id] = 1; js.push({ j: j, a: a }); }); });
+      return { n: js.length, un: js.filter(function (x) { return !x.a && !NOT_OPEN[jobStatus(x.j)]; }).length, sum: js.reduce(function (s, x) { return s + (Number(x.j.price) || 0); }, 0) };
+    });
+    var sig = cd + '|' + today + '|' + info.map(function (x) { return x ? x.n + '.' + x.un + '.' + x.sum : '-'; }).join(',');
+    if (sig === stripSig) return;
+    stripSig = sig;
+    days.forEach(function (iso, di) {
+      var x = info[di], dt = new Date(iso + 'T12:00:00');
+      html += '<button type="button" class="m-sc' + (iso === cd ? ' on' : '') + (iso === today ? ' t' : '') + '" data-iso="' + iso + '"><span class="w">' + dt.toLocaleDateString('en-GB', { weekday: 'short' }).slice(0, 3) + '</span><span class="n">' + dt.getDate() + '</span>' +
+        '<span class="c' + (x && x.un ? ' r' : '') + '">' + (x && x.n ? x.n : '') + '</span></button>';
+    });
+    var cur = info[days.indexOf(cd)];
+    if (cur) sum = shortDay(cd) + ' \u00b7 ' + (cur.n ? cur.n + (cur.n === 1 ? ' job' : ' jobs') : 'no jobs') + (cur.sum ? ' \u00b7 ' + money(cur.sum) : '') + (cur.un ? ' \u00b7 <b>' + cur.un + ' not assigned</b>' : '');
+    host.innerHTML = '<div class="m-sc-r">' + html + '</div>' + (sum ? '<div class="m-sc-s">' + sum + '</div>' : '');
+  }
+  function installSwipe() {
+    var sx = null, sy = 0, st = 0, tg = null;
+    document.addEventListener('touchstart', function (e) { if (e.touches.length !== 1) { sx = null; return; } var t = e.touches[0]; sx = t.clientX; sy = t.clientY; st = Date.now(); tg = e.target; }, { passive: true });
+    document.addEventListener('touchend', function (e) {
+      if (sx == null) return;
+      var t = e.changedTouches[0], dx = t.clientX - sx, dy = t.clientY - sy, target = tg; sx = null;
+      var b = document.body.classList;
+      if (!isPhone() || !$('#view-day.active') || b.contains('m-all') || b.contains('m-over') || b.contains('m-ds-open') || b.contains('m-menu-open') || $('#m-confirm.on') || $('#jd-overlay.jd-open')) return;
+      if (safe(function () { return _atMode || _inAllTimeView; }, false)) return;
+      if (Math.abs(dx) < 80 || Math.abs(dy) > 45 || Math.abs(dx) < Math.abs(dy) * 2.2 || Date.now() - st > 700) return;
+      if (target && target.closest && target.closest('input, textarea, select, #day-status-tabs')) return;
+      var btn = $(dx < 0 ? '#day-next' : '#day-prev'); if (btn) btn.click();
+    }, { passive: true });
+    document.addEventListener('click', function (e) {
+      var c = e.target.closest && e.target.closest('#m-strip .m-sc'); if (!c) return;
+      daySearch = ''; curDate = c.dataset.iso; curWeek = mondayOf(curDate); loadDay();
+    });
+  }
+
+  // ── Needs attention: what could be missed, in one list ──────────────────────
+  var attCache = null;
+  async function openAttention() {
+    var sh = dsOpen('Needs attention', '<div class="m-ds-wait"><span class="m-spin"></span>Checking the last month and the next two weeks\u2026</div>');
+    if (!sh) return;
+    var today = todayISO(), mon0 = mondayOf(today), jobs = [], failed = 0;
+    if (attCache && Date.now() - attCache.at < 90000) jobs = attCache.jobs;
+    else {
+      var mons = []; for (var i = -4; i <= 2; i++) mons.push(addDays(mon0, i * 7));
+      var got = await Promise.all(mons.map(function (m) { return getWeek(m, false).then(function (l) { return { m: m, l: l }; }, function () { return null; }); }));
+      var seen = {};
+      got.forEach(function (g) {
+        if (!g) { failed++; return; }
+        var days = weekDays(g.m);
+        (g.l || []).forEach(function (lane) {
+          var a = !!(lane.engineer && lane.engineer.id);
+          (lane.days || []).forEach(function (dy, di) {
+            (dy.jobs || []).forEach(function (j) { var k = j.id + '|' + days[di]; if (seen[k]) return; seen[k] = 1; jobs.push({ j: j, date: days[di], a: a, eng: a ? (lane.engineer.name || '') : '' }); });
+          });
+        });
+      });
+      if (!failed) attCache = { at: Date.now(), jobs: jobs };
+    }
+    if (sh.closed) return;
+    var wk = addDays(today, 7), A = [], B = [], C = [], D = [];
+    jobs.forEach(function (x) {
+      var st = jobStatus(x.j);
+      if (x.date >= today && !x.a && !NOT_OPEN[st]) A.push(x);
+      if (x.date >= today && x.date <= wk && jobConfirmed(x.j) === false && !NOT_OPEN[st]) B.push(x);
+      if (x.date < today && (st === 'pending' || st === 'in_progress')) C.push(x);
+      if (st === 'completed' && !(Array.isArray(x.j.invoices) && x.j.invoices.length) && !x.j.invoice_no) D.push(x);
+    });
+    var byDate = function (a, b) { return a.date.localeCompare(b.date); };
+    [A, B, C, D].forEach(function (l) { l.sort(byDate); });
+    function row(x) {
+      var j = x.j, ttl = (String(j.title || '').trim() && String(j.title).trim() !== '-') ? j.title : String(j.description || '').split('\n')[0];
+      return '<button type="button" class="m-att-r" data-id="' + esc(j.id) + '"><div class="t">' + esc(String(j.job_no || '').replace('JOB-', '#') + ' ' + ttl) + '</div><div class="s">' + esc(safe(function () { return jobAddr(j); }, '') || '') + '</div>' +
+        '<div class="d">' + esc(shortDay(x.date)) + (x.eng ? ' \u00b7 ' + esc(x.eng) : '') + (safe(function () { return jobTime(j); }, '') ? ' \u00b7 ' + esc(jobTime(j)) : '') + '</div></button>';
+    }
+    function sec(title, hint, list) {
+      if (!list.length) return '';
+      var shown = list.slice(0, 6).map(row).join(''), rest = list.slice(6).map(row).join('');
+      return '<div class="m-att-s"><div class="m-att-h"><b>' + esc(title) + '</b><span>' + list.length + '</span></div><div class="m-ds-sub">' + esc(hint) + '</div>' + shown +
+        (rest ? '<div class="m-att-more" hidden>' + rest + '</div><button type="button" class="m-att-show">Show ' + (list.length - 6) + ' more</button>' : '') + '</div>';
+    }
+    var html = sec('Not given to an engineer', 'Today and the next 2 weeks. Tap a job to assign it.', A) + sec('Not confirmed with the client', 'In the next 7 days.', B) +
+      sec('In the past but still open', 'Pending or in progress, in the last 4 weeks. Update or move them.', C) + sec('Completed, no invoice yet', 'Marked completed in the last 4 weeks and not invoiced.', D);
+    if (!html) html = '<div class="m-ds-ok">Nothing needs attention right now.</div>';
+    html += (failed ? '<div class="m-ds-err">Some weeks could not be loaded, so this list may be incomplete. Try again in a moment.</div>' : '') + '<button type="button" class="m-ds-btn" id="m-att-inv">Open Invoices</button>';
+    sh.body.innerHTML = html;
+    sh.body.onclick = function (e) {
+      var r = e.target.closest('.m-att-r'), more = e.target.closest('.m-att-show');
+      if (more) { var h = more.previousElementSibling; if (h) h.hidden = false; more.remove(); return; }
+      if (e.target.closest('#m-att-inv')) { sh.close(); closeEng(); safe(function () { switchView('invoices'); }); setTimeout(update, 300); return; }
+      if (r) { sh.close(); openSheet(r.dataset.id); }
+    };
+  }
+
   // ── Bottom bar, + button, menu ──────────────────────────────────────────────
   var ICON = {
     day: '<svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>',
@@ -810,6 +1193,8 @@
     var dsb = document.createElement('div'); dsb.id = 'm-ds'; document.body.appendChild(dsb);
     var eng = document.createElement('div'); eng.id = 'm-eng';
     var dayView = $('#view-day'); if (dayView) dayView.insertBefore(eng, $('.status-bar', dayView));
+    var strip = document.createElement('div'); strip.id = 'm-strip';                 // the week strip: tap a day, or swipe the list
+    if (dayView) dayView.insertBefore(strip, $('#day-filter-bar', dayView) || eng);
 
     bar.addEventListener('click', function (e) {
       var b = e.target.closest('button'); if (!b) return;
@@ -841,7 +1226,7 @@
 
   function openMenu() {
     var menu = $('#m-menu');
-    var items = [['Month', function () { switchView('month'); }], ['Week', function () { switchView('week'); }], ['Failed jobs', function () { switchView('day'); setTimeout(function () { var b = $('#day-failed-btn'); if (b) b.click(); }, 600); }],
+    var items = [['Needs attention', function () { openAttention(); }], ['Month', function () { switchView('month'); }], ['Week', function () { switchView('week'); }], ['Failed jobs', function () { switchView('day'); setTimeout(function () { var b = $('#day-failed-btn'); if (b) b.click(); }, 600); }],
       ['Statements', function () { switchView('statements'); }], ['Emails', function () { switchView('emails'); }], ['Directory', function () { switchView('directory'); }], ['Certificates', function () { switchView('certs'); }]];
     var items2 = [['Refresh', function () { var r = $('.view.active [id$="refresh"], .view.active .inv-refresh-btn'); if (r) r.click(); }], ['Dark / light', function () { toggleTheme(); }],
       ['Settings', function () { openSettingsModal('api'); }], ['Sign out', async function () { if (await mConfirm({ title: 'Sign out?', text: 'You will need to sign in again.', yes: 'Yes, sign out' })) logout(); }, true]];
@@ -891,6 +1276,7 @@
     }
     var q = $('#dfb-q'); if (q && /^Search all days/.test(q.placeholder)) q.placeholder = 'Search jobs\u2026';
     annotate();
+    paintStrip();
     if ($('#jd-overlay.jd-open')) tidySheet();
   }
 
@@ -908,6 +1294,10 @@
     installLoginFix();
     installKeep();
     installSheetDocs();
+    installSheetClose();
+    installCalendars();
+    installSwipe();
+    installPace();
     installResume();
     setInterval(chaseTick, 2000);
     setInterval(update, 500);

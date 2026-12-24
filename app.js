@@ -41,6 +41,15 @@ function extractData(payload) {
 }
 async function trpcQuery(proc, input = {}) {
   const url = `${TRPC}/${proc}?input=${encodeURIComponent(JSON.stringify({ json: input }))}`;
+  // On a phone, index.html already asked for the sign-in check and this week's jobs while the scripts were downloading.
+  // Use that answer once (if it is fresh and good); otherwise ask the normal way.
+  const pre = window.__pre && window.__pre[url];
+  if (pre) {
+    delete window.__pre[url];
+    if (Date.now() - pre.t < 20000) {
+      try { const pr = await pre.p; if (pr && pr.ok) return extractData(await pr.json()); } catch (e) { /* ask again below */ }
+    }
+  }
   const resp = await fetch(url, { credentials: 'include' });
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
   return extractData(await resp.json());

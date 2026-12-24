@@ -22,12 +22,31 @@
     var go = function () { if (decided) return; decided = true; location.replace(target); };
     var probe = document.createElement('link');
     probe.rel = 'stylesheet';
-    probe.href = WORKER + '/diary/mobile.css?v=20261224b';
+    probe.href = WORKER + '/diary/mobile.css?v=20261224c';
     probe.onload = go;
     probe.onerror = stay;
     document.head.appendChild(probe);
     setTimeout(stay, 3500);
   } catch (e) { root.style.visibility = ''; }
+})();
+</script>
+<script>
+/* Phone only: ask the portal "am I signed in?" and "what are this week's jobs?" NOW, while the scripts below are still being
+   downloaded. app.js picks the answers up once (within 20 s) instead of asking again, so the diary appears sooner.
+   If anything goes wrong the app simply asks the normal way. Computers are not touched. */
+(function () {
+  try {
+    if (document.documentElement.style.visibility === 'hidden') return;      /* an iPhone about to move to the other address */
+    if (!window.matchMedia('(max-width: 700px), (max-height: 500px) and (pointer: coarse)').matches) return;
+    var proxy = location.pathname.indexOf('/diary/') === 0 ? location.origin : 'https://gb-proxy.gbmandeep.workers.dev';
+    var d = new Date(), dow = d.getDay(); d.setDate(d.getDate() - (dow === 0 ? 6 : dow - 1));
+    var mon = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    var pre = window.__pre = {};
+    [['auth.officeMe', {}], ['diary.week', { weekOf: mon }]].forEach(function (q) {
+      var url = proxy + '/trpc/' + q[0] + '?input=' + encodeURIComponent(JSON.stringify({ json: q[1] }));
+      pre[url] = { t: Date.now(), p: fetch(url, { credentials: 'include' }).catch(function () { return null; }) };
+    });
+  } catch (e) {}
 })();
 </script>
 <meta name="theme-color" content="#E1251B">
@@ -953,7 +972,7 @@
   }
   .qb-btn-row { display: flex; gap: 8px; flex-wrap: wrap; flex-shrink: 0; }
 </style>
-<link rel="stylesheet" href="mobile.css?v=20261224b">
+<link rel="stylesheet" href="mobile.css?v=20261224c">
 </head>
 <body data-theme="dark">
 
@@ -1367,10 +1386,10 @@
   </div>
 </div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<script async src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 <script src="quote-header.js?v=20261223e"></script>
-<script src="app.js?v=20261224a"></script>
-<script src="mobile.js?v=20261224b"></script>
+<script src="app.js?v=20261224c"></script>
+<script src="mobile.js?v=20261224c"></script>
 <span id="email-sync-pill"></span>
 </body>
 </html>
