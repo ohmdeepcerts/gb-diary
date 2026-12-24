@@ -1,10 +1,14 @@
 /* GB Diary - phone layout behaviour (bottom bar, + button, menu, "are you sure" box, By engineer screen).
-   Loaded after app.js. On a computer-sized screen every part of this stays switched off. */
+   Loaded after app.js. On a computer-sized screen it stays switched off, except the Invoices screen, which wears the same
+   cards on a computer (desk.css) unless "Table view" is chosen. */
 (function () {
   'use strict';
   var MQ = window.matchMedia('(max-width: 700px), (max-height: 500px) and (pointer: coarse)');
   function isPhone() { return MQ.matches; }
   window.mIsPhone = isPhone;
+  // Computer screens: the Invoices list wears the same cards as the phone (default) or stays as the original table
+  function deskLayout() { try { return localStorage.getItem('gb_inv_layout') === 'table' ? 'table' : 'cards'; } catch (e) { return 'cards'; } }
+  function deskOn() { return !isPhone() && deskLayout() === 'cards'; }
   function $(s, r) { return (r || document).querySelector(s); }
   function $$(s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -376,7 +380,8 @@
   var toastT = null;
   function toast(msg) {
     var t = $('#m-toast');
-    if (!t) { t = document.createElement('div'); t.id = 'm-toast'; t.style.cssText = 'position:fixed;left:12px;right:12px;bottom:calc(76px + env(safe-area-inset-bottom,0px));z-index:7000;background:#1e293b;color:#fff;padding:12px 14px;border-radius:12px;font-size:15px;font-weight:600;text-align:center;box-shadow:0 4px 20px rgba(0,0,0,.4)'; document.body.appendChild(t); }
+    if (!t) { t = document.createElement('div'); t.id = 'm-toast'; document.body.appendChild(t); }
+    t.style.cssText = (isPhone() ? 'position:fixed;left:12px;right:12px;bottom:calc(76px + env(safe-area-inset-bottom,0px));' : 'position:fixed;left:50%;transform:translateX(-50%);max-width:460px;bottom:28px;') + 'z-index:7000;background:#1e293b;color:#fff;padding:12px 14px;border-radius:12px;font-size:15px;font-weight:600;text-align:center;box-shadow:0 4px 20px rgba(0,0,0,.4)';
     t.textContent = msg; t.style.display = 'block'; clearTimeout(toastT); toastT = setTimeout(function () { t.style.display = 'none'; }, 4200);
   }
 
@@ -1239,8 +1244,9 @@
   }
   var CHASE_LBL = { '': 'All', 'not-wa': 'Not WhatsApp\u2019d', 'not-email': 'Not emailed', 'not-both': 'Not contacted', 'wa-7d+': 'WhatsApp 7d+ ago' };
   function paintMoney() {
-    var view = $('#view-invoices.active'), body = $('#inv-body');
-    if (!view || !body || !isPhone() || typeof _invAllItems === 'undefined') return;
+    var view = $('#view-invoices.active'), body = $('#inv-body'), desk = deskOn();
+    if (view && body && !isPhone()) { $$('#m-money, #m-ml', body).forEach(function (n) { n.remove(); }); view.classList.remove('m-mon', 'd-mon'); }   // Table view: put the original back
+    if (!view || !body || !(isPhone() || desk) || typeof _invAllItems === 'undefined') return;
     $$('#m-money, #m-ml', body).forEach(function (n) { n.remove(); });
     view.classList.remove('m-mon');
     var rows = $$('tr.inv-row', body);
@@ -1285,9 +1291,9 @@
       (fl ? '<div class="m-fl"><span class="m-fl-l">Chasing</span>' + fl + '</div>' : '') + (act.length ? '<div class="m-act">' + act.join('') + '</div>' : '');
     var list = document.createElement('div'); list.id = 'm-ml';
     var cards = rows.map(function (r, n) { var inv = all.filter(function (i) { return i.id === r.dataset.invid; })[0]; return inv ? cardHtml(inv, r, n) : ''; }).join('');
-    list.innerHTML = cards || '<div class="m-empty-i">' + ic('check') + '<b>Nothing here</b><span>No invoices match these filters.</span></div>';
+    list.innerHTML = (desk ? deskHead(rows) : '') + (cards || '<div class="m-empty-i">' + ic('check') + '<b>Nothing here</b><span>No invoices match these filters.</span></div>');
     var first = body.firstChild; body.insertBefore(money_, first); body.insertBefore(list, first);
-    view.classList.add('m-mon');
+    view.classList.add('m-mon'); if (desk) view.classList.add('d-mon');
     // going to another page of invoices starts at the first card, not wherever the last page was scrolled to
     var pg = safe(function () { return _invPage; }, 1);
     if (lastPage != null && pg !== lastPage) body.scrollTop = Math.max(0, list.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop - 8);
@@ -1301,7 +1307,32 @@
       if ((g = e.target.closest('[data-go]'))) { var tb = $('#inv-top [data-invtab="' + g.dataset.go + '"]'); if (tb) tb.click(); return; }
       if ((g = e.target.closest('[data-clear]'))) { if (g.dataset.clear === 'age') setInvFilter({ from: '', to: '' }); else setInvFilter({ query: '' }); return; }
     };
+    if (desk) list.onchange = function (e) {
+      var t = e.target;
+      if (t.id === 'd-selall') {
+        rows.forEach(function (r) { var c = $('.inv-row-cb', r); if (c) c.checked = t.checked; });
+        $$('input[data-sel]', list).forEach(function (c) { c.checked = t.checked; });
+        var f = $('.inv-row-cb', body); if (f) f.dispatchEvent(new Event('change', { bubbles: true }));
+        return;
+      }
+      if (t.matches && t.matches('input[data-sel]')) {
+        var c2 = $('.inv-row-cb[data-invid="' + t.dataset.sel + '"]', body);
+        if (c2) { c2.checked = t.checked; c2.dispatchEvent(new Event('change', { bubbles: true })); }
+        syncSel();
+      }
+    };
     list.onclick = function (e) {
+      var g;
+      if (desk && (g = e.target.closest('[data-dsort]'))) {
+        var col = g.dataset.dsort;
+        safe(function () {       // same eight orders as the Sort box; Issued and Contact only have one direction there
+          if (_invSortBy === col) { if (col === 'issuedAt' || col === 'contactName') return; _invSortDir = _invSortDir === 'asc' ? 'desc' : 'asc'; }
+          else { _invSortBy = col; _invSortDir = { dueAt: 'asc', total: 'desc', invoiceNo: 'desc', issuedAt: 'desc', contactName: 'asc' }[col] || 'asc'; }
+          _loadInvoices(true);
+        });
+        return;
+      }
+      if (desk && e.target.closest('.d-sel, a')) return;
       var card = e.target.closest('.m-ic-card'); if (!card) return;
       var id = card.dataset.id, row = $('tr.inv-row[data-invid="' + id + '"]', body), inv = _invAllItems.filter(function (i) { return i.id === id; })[0], b = e.target.closest('[data-a]');
       if (!inv) return;
@@ -1315,21 +1346,51 @@
     if (em) out += '<span class="em">' + ic('mail') + 'Emailed ' + stampText(em.time).split(' ')[0] + '</span>';
     return out;
   }
+  // Computer only: the header above the cards (select all, how many, quick sort)
+  function deskHead(rows) {
+    var by = safe(function () { return _invSortBy; }, 'dueAt'), dir = safe(function () { return _invSortDir; }, 'asc');
+    var cols = [['dueAt', 'Due'], ['total', 'Amount'], ['invoiceNo', 'Invoice #'], ['issuedAt', 'Issued'], ['contactName', 'Contact']];
+    var all = rows.length && rows.every(function (r) { var c = $('.inv-row-cb', r); return c && c.checked; });
+    return '<div class="d-lh"><label class="d-all"><input type="checkbox" id="d-selall"' + (all ? ' checked' : '') + '> Select all</label>' +
+      '<span class="d-cnt">' + rows.length + ' shown \u00b7 ' + safe(function () { return _invTotal; }, rows.length) + ' in this view \u00b7 total ' + money(safe(function () { return _invViewTotal; }, 0)) + '</span>' +
+      '<span class="d-sort"><em>Sort</em>' + cols.map(function (c) { var on = by === c[0]; return '<button type="button" data-dsort="' + c[0] + '" class="' + (on ? 'on' : '') + '">' + c[1] + (on ? (dir === 'asc' ? ' \u2191' : ' \u2193') : '') + '</button>'; }).join('') + '</span></div>';
+  }
+  // Keeps the card tick boxes (and "Select all") in step with the original tick boxes the bulk bar counts
+  function syncSel() {
+    var n = 0, tot = 0;
+    $$('#m-ml input[data-sel]').forEach(function (c) { var e = $('.inv-row-cb[data-invid="' + c.dataset.sel + '"]'); if (e) c.checked = e.checked; tot++; if (c.checked) n++; });
+    var a = $('#d-selall'); if (a) { a.checked = tot > 0 && n === tot; a.indeterminate = n > 0 && n < tot; }
+  }
+  // Computer only: the phone number on a card. Like the original table, once the job's own contact has loaded it shows that
+  // person (name and number) instead of the invoice's.
+  function deskPhone(i) {
+    var lc = safe(function () { return i.jobId && _invContactCache[i.jobId]; }, null) || {}, ph = lc.phone || i.contactPhone || '';
+    if (!ph) return '';
+    var who = lc.name && lc.name !== i.contactName ? esc(lc.name) + ' \u00b7 ' : '';
+    return '<a class="d-ph" href="tel:' + esc(String(ph).replace(/[^\d+]/g, '')) + '">' + ic('phone') + who + esc(ph) + '</a>';
+  }
   function cardHtml(i, r, n) {
+    var desk = deskOn();
     var s = invInfo(i), nm = i.contactName || 'No name', addr = i.siteAddress || i.contactAddress || '', total = Number(i.total || 0), paid = Number(i.paidAmount || 0);
     var amt = s.k === 'credit' ? total : (s.bal > 0 ? s.bal : total), prog = paid > 0 && s.bal > 0 && total > 0 ? Math.min(100, Math.round(paid / total * 100)) : 0;
     var canChase = s.open && s.k !== 'draft', owner = _invOwnerMap[i.id];
     var btn = function (a, icn, lbl, off) { return '<button type="button" data-a="' + a + '"' + (off ? ' class="off"' : '') + '>' + ic(icn) + '<span>' + lbl + '</span></button>'; };
     var acts = '';
-    if (canChase) acts = btn('chase', 'chat', 'Chase', !$('.inv-wa-btn', r)) + btn('email', 'mail', 'Email', !$('.inv-email-btn', r)) + btn('pdf', 'file', 'PDF') + btn('pay', 'pound', 'Payment');
+    if (canChase) acts = btn('chase', 'chat', 'Chase', !$('.inv-wa-btn', r)) + btn('email', 'mail', 'Email', !$('.inv-email-btn', r)) + btn('pdf', 'file', 'PDF') + btn('pay', 'pound', 'Payment') + (desk ? btn('owner', 'user', owner ? 'Owner' : 'Assign') : '');
     else if (s.k === 'draft') acts = btn('email', 'mail', 'Send', !$('.inv-email-btn', r)) + btn('pdf', 'file', 'PDF') + btn('job', 'job', 'Job', !i.jobId);
     else acts = btn('pdf', 'file', 'PDF') + btn('job', 'job', 'Job', !i.jobId);
-    return '<div class="m-ic-card k-' + s.k + (s.sev ? ' s' + s.sev : '') + '" data-id="' + esc(i.id) + '" style="--n:' + Math.min(n, 12) + '">' +
+    var selBox = desk ? '<label class="d-sel" title="Tick to download several PDFs"><input type="checkbox" data-sel="' + esc(i.id) + '"' + ((($('.inv-row-cb', r) || {}).checked) ? ' checked' : '') + '></label>' : '';
+    var dsc = desk ? '<div class="d-desc" data-dd="' + esc(i.id) + '">' + esc((_invDescCache[i.id] && _invDescCache[i.id].desc) || i.notes || '') + '</div>' : '';
+    var jdate = desk && i.jobId ? '<span class="d-jd" data-jd="' + esc(i.jobId) + '">' + ((_invJobDateCache[i.jobId] && _invJobDateCache[i.jobId] !== '\u2014') ? 'Job ' + esc(_invJobDateCache[i.jobId]) : '') + '</span>' : '';
+    var sent = desk && i.issuedAt ? '<span>Sent ' + dShort(i.issuedAt) + '</span>' : '';
+    var tel = desk ? '<span class="d-pw" data-pi="' + esc(i.id) + '">' + deskPhone(i) + '</span>' : '';
+    return '<div class="m-ic-card k-' + s.k + (s.sev ? ' s' + s.sev : '') + '" data-id="' + esc(i.id) + '" style="--n:' + Math.min(n, 12) + '">' + selBox +
       '<div class="m-ic-top" role="button" tabindex="0" aria-label="Open ' + esc(i.invoiceNo || 'invoice') + ', ' + esc(nm) + '"><span class="m-av" style="--h:' + hueOf(nm) + '">' + esc(initialsOf(nm)) + '</span>' +
       '<div class="m-ic-who"><b>' + esc(nm) + '</b><span>' + (addr ? ic('pin') + esc(addr) : esc(i.invoiceNo || '')) + '</span></div>' +
       '<div class="m-ic-amt"><b>' + money(amt) + '</b><span class="m-pill k-' + s.k + (s.sev ? ' s' + s.sev : '') + '">' + esc(s.t) + '</span></div></div>' +
+      dsc +
       (prog ? '<div class="m-prog"><i style="width:' + prog + '%"></i></div><div class="m-prog-t">' + money(paid) + ' paid of ' + money(total) + '</div>' : '') +
-      '<div class="m-ic-meta"><span>' + esc(i.invoiceNo || '') + '</span>' + (i.jobNo ? '<span>' + esc(i.jobNo) + '</span>' : '') + (i.dueAt ? '<span>Due ' + dShort(i.dueAt) + '</span>' : '') + (owner ? '<span class="own">' + ic('user') + esc(owner) + '</span>' : '') + '</div>' +
+      '<div class="m-ic-meta"><span>' + esc(i.invoiceNo || '') + '</span>' + (i.jobNo ? '<span>' + esc(i.jobNo) + '</span>' : '') + jdate + (i.dueAt ? '<span>Due ' + dShort(i.dueAt) + '</span>' : '') + sent + (owner ? '<span class="own">' + ic('user') + esc(owner) + '</span>' : '') + tel + '</div>' +
       '<div class="m-ic-st" data-st>' + stampsHtml(i) + '</div>' +
       '<div class="m-ic-acts">' + acts + '</div></div>';
   }
@@ -1342,6 +1403,11 @@
     else if (a === 'pdf') pdfSheet('inv', inv.id, 'Invoice ' + (inv.invoiceNo || ''), inv.invoiceNo || 'Invoice');
     else if (a === 'pay') { var p = $('[data-rpay="' + inv.id + '"]'); if (p) p.click(); else toast('This invoice cannot take a payment.'); }
     else if (a === 'job') { if (inv.jobId) openSheet(inv.jobId); }
+    else if (a === 'owner') ownerSheet(inv);
+    else if (a === 'vpdf' || a === 'dlpdf' || a === 'copypdf' || a === 'issue') {
+      var key = { vpdf: 'data-vpdf', dlpdf: 'data-dlpdf', copypdf: 'data-copypdf', issue: 'data-issue' }[a], b2 = $('[' + key + '="' + inv.id + '"]');
+      if (b2) b2.click(); else toast('That is not available for this invoice.');
+    }
   }
   // Keeps the "Chased / Emailed" stamps on the cards in step with the log (runs with the 2 s chase tick)
   function paintMoneyStamps() {
@@ -1349,12 +1415,45 @@
       var i = _invAllItems.filter(function (x) { return x.id === c.dataset.id; })[0], el = $('[data-st]', c); if (!i || !el) return;
       var h = stampsHtml(i); if (el.innerHTML !== h) el.innerHTML = h;
     });
+    if (deskOn()) {
+      $$('#m-ml .d-desc').forEach(function (e) { if (e.textContent) return; var c = _invDescCache[e.dataset.dd]; if (c && c.desc) e.textContent = c.desc; });
+      $$('#m-ml .d-jd').forEach(function (e) { if (e.textContent) return; var d = _invJobDateCache[e.dataset.jd]; if (d && d !== '\u2014') e.textContent = 'Job ' + d; });
+      $$('#m-ml .d-pw').forEach(function (e) {
+        var inv = _invAllItems.find(function (x) { return x.id === e.dataset.pi; }); if (!inv) return;
+        var h = deskPhone(inv); if (e.innerHTML !== h) e.innerHTML = h;
+      });
+    }
+  }
+  // Computer only: a button in the filter bar to swap between the cards and the original table
+  function deskToolbar() {
+    var view = $('#view-invoices.active'), bar = $('#inv-top .inv-filter-bar');
+    if (!view || !bar || isPhone()) return;
+    var old = $('#d-layout', bar); if (old) old.remove();
+    var b = document.createElement('button'); b.type = 'button'; b.id = 'd-layout'; b.className = 'd-lay';
+    b.textContent = deskLayout() === 'cards' ? 'Table view' : 'Card view';
+    b.title = deskLayout() === 'cards' ? 'Show the original table with every column' : 'Show the invoice cards';
+    b.onclick = function () { try { localStorage.setItem('gb_inv_layout', deskLayout() === 'cards' ? 'table' : 'cards'); } catch (e) {} safe(function () { _renderInvoicePage(); }); };
+    var st = $('#inv-stmt-btn', bar); bar.insertBefore(b, st ? st.nextSibling : null);
   }
   function installMoney() {
     if (typeof _renderInvoicePage !== 'function' || window._renderInvoicePage._m) return;
     var orig = window._renderInvoicePage;
-    window._renderInvoicePage = function () { var r = orig.apply(this, arguments); if (isPhone()) safe(paintMoney); return r; };
+    window._renderInvoicePage = function () {
+      var r = orig.apply(this, arguments);
+      if (isPhone()) safe(paintMoney); else { safe(deskToolbar); safe(paintMoney); }       // on a computer paintMoney also puts the table back when "Table view" is chosen
+      return r;
+    };
     window._renderInvoicePage._m = true;
+    // the bulk bar's Clear button unticks the original boxes without telling the cards
+    document.addEventListener('click', function (e) { if (e.target.closest && e.target.closest('#inv-bulk-clear')) setTimeout(syncSel, 0); });
+    // Esc closes the side panel on a computer
+    document.addEventListener('keydown', function (e) {
+      if (isPhone()) return;
+      if (e.key === 'Escape') { var x = $('#m-ds.on .m-ds-x'); if (x) x.click(); }
+      else if ((e.key === 'Enter' || e.key === ' ') && e.target && e.target.classList && e.target.classList.contains('m-ic-top')) { e.preventDefault(); e.target.click(); }   // open a card from the keyboard
+    });
+    // a window dragged across the phone / computer line gets the other face straight away
+    if (MQ.addEventListener) MQ.addEventListener('change', function () { if ($('#view-invoices.active')) safe(function () { _renderInvoicePage(); }); });
   }
 
   // One invoice in full: ring, who, timeline, lines and the big buttons
@@ -1388,22 +1487,38 @@
     var none = s.open && s.k !== 'draft' && !wa && !em ? '<div class="m-tl-i warn"><i>' + ic('spark') + '</i><div><b>Not chased yet</b><span>No WhatsApp or email has been sent for this invoice.</span></div></div>' : '';
     return ev.map(function (e) { return '<div class="m-tl-i' + (e.ok ? ' ok' : '') + (e.due === 2 ? ' bad' : '') + '"><i>' + ic(e.i) + '</i><div><b>' + esc(e.h) + '</b>' + (e.s ? '<span>' + esc(e.s) + '</span>' : '') + '</div><time>' + when(e.t, e.tm) + '</time></div>'; }).join('') + none;
   }
+  function payHtml(ps) { return ps && ps.length && typeof _buildPaymentHTML === 'function' ? '<div class="m-sec">Payments</div>' + _buildPaymentHTML(ps) : ''; }
   async function invSheet(i, row, ctx) {
+    var desk = !isPhone();
     var s = invInfo(i), nm = i.contactName || 'No name', total = Number(i.total || 0), paid = Number(i.paidAmount || 0), pct = total > 0 ? Math.max(0, Math.min(100, paid / total * 100)) : 0, C = 2 * Math.PI * 44;
     var left = s.k === 'credit' ? total : (s.bal > 0 ? s.bal : total), cap = s.k === 'credit' ? 'credit' : s.k === 'paid' ? 'paid in full' : s.k === 'draft' ? 'draft' : 'left to pay';
     var phone = String(i.contactPhone || '').trim(), mail = String(i.contactEmail || '').trim(), canChase = s.open && s.k !== 'draft';
     var big = function (a, icn, lbl, off) { return '<button type="button" data-a="' + a + '"' + (off ? ' class="off"' : '') + '>' + ic(icn) + '<span>' + lbl + '</span></button>'; };
-    var grid = (canChase ? big('chase', 'chat', 'Chase on WhatsApp', !(ctx || (row && $('.inv-wa-btn', row)))) : '') + big('email', 'mail', s.k === 'draft' ? 'Send invoice' : 'Email invoice', !(ctx || (row && $('.inv-email-btn', row)))) + big('pdf', 'file', 'PDF') + (canChase ? big('pay', 'pound', 'Record payment') : '') + big('job', 'job', 'Open job', !i.jobId) + (s.open ? big('owner', 'user', _invOwnerMap[i.id] ? 'Owner: ' + esc(_invOwnerMap[i.id]) : 'Set owner') : '');
+    var pdfBtns = desk && i.pdfPath ? big('vpdf', 'file', 'View PDF') + big('dlpdf', 'file', 'Download PDF') + big('copypdf', 'file', 'Copy PDF') : big('pdf', 'file', 'PDF');
+    var grid = (canChase ? big('chase', 'chat', 'Chase on WhatsApp', !(ctx || (row && $('.inv-wa-btn', row)))) : '') + big('email', 'mail', s.k === 'draft' ? 'Send invoice' : 'Email invoice', !(ctx || (row && $('.inv-email-btn', row)))) + pdfBtns + (canChase ? big('pay', 'pound', 'Record payment') : '') + (desk && s.k === 'draft' ? big('issue', 'mail', 'Issue & email', !$('[data-issue="' + i.id + '"]')) : '') + big('job', 'job', 'Open job', !i.jobId) + (s.open ? big('owner', 'user', _invOwnerMap[i.id] ? 'Owner: ' + esc(_invOwnerMap[i.id]) : 'Set owner') : '');
+    var wa = desk ? ukPhone(phone) : '';
     var cache = _invDescCache[i.id] || {}, pays = i.payments && i.payments.length ? i.payments : (cache.payments || []), lines = cache.lineItems || [];
     var lineHtml = function (ls) { return ls.length ? '<div class="m-sec">What it is for</div><div class="m-li">' + ls.map(function (l) { return '<div><span>' + esc(l.description || '') + (l.qty && l.qty !== 1 ? ' <em>\u00d7' + l.qty + '</em>' : '') + '</span><b>' + money(l.lineTotal != null ? l.lineTotal : (l.qty || 1) * (l.unitPrice || 0)) + '</b></div>'; }).join('') + '</div>' : ''; };
     var sh = dsOpen(i.invoiceNo || 'Invoice',
       '<div class="m-is"><span class="m-av lg" style="--h:' + hueOf(nm) + '">' + esc(initialsOf(nm)) + '</span><div class="m-is-w"><b>' + esc(nm) + '</b><span>' + esc(i.siteAddress || i.contactAddress || '') + '</span><span class="m-pill k-' + s.k + (s.sev ? ' s' + s.sev : '') + '">' + esc(s.t) + '</span></div></div>' +
       '<div class="m-ring k-' + s.k + (s.sev ? ' s' + s.sev : '') + '"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="44" class="bg"/>' + (pct > 0 || s.k === 'paid' || s.k === 'credit' ? '<circle cx="50" cy="50" r="44" class="fg" stroke-dasharray="' + (C * (s.k === 'paid' || s.k === 'credit' ? 100 : pct) / 100).toFixed(1) + ' ' + C.toFixed(1) + '" transform="rotate(-90 50 50)"/>' : '') + '</svg><div><b>' + money(left) + '</b><span>' + cap + '</span></div></div>' +
-      '<div class="m-facts">' + (i.issuedAt ? '<div><span>Issued</span><b>' + when(i.issuedAt) + '</b></div>' : '') + (i.dueAt ? '<div><span>Due</span><b>' + when(i.dueAt) + '</b></div>' : '') + '<div><span>Total</span><b>' + money(total) + '</b></div>' + (paid ? '<div><span>Paid</span><b>' + money(paid) + '</b></div>' : '') + (i.jobNo ? '<div><span>Job</span><b>' + esc(i.jobNo) + '</b></div>' : '') + '</div>' +
-      ((phone || mail) ? '<div class="m-qa">' + (phone ? '<a class="m-qa-b" href="tel:' + esc(phone.replace(/[^\d+]/g, '')) + '">' + ic('phone') + 'Call</a>' : '') + (mail ? '<a class="m-qa-b" href="mailto:' + esc(mail) + '">' + ic('mail') + 'Mail</a>' : '') + '</div>' : '') +
+      '<div class="m-facts">' + (i.issuedAt ? '<div><span>Issued</span><b>' + when(i.issuedAt) + '</b></div>' : '') + (i.dueAt ? '<div><span>Due</span><b>' + when(i.dueAt) + '</b></div>' : '') + '<div><span>Total</span><b>' + money(total) + '</b></div>' + (paid ? '<div><span>Paid</span><b>' + money(paid) + '</b></div>' : '') + (i.jobNo ? '<div><span>Job</span><b>' + esc(i.jobNo) + '</b></div>' : '') + (desk && i.subtotal != null ? '<div><span>Subtotal</span><b>' + money(i.subtotal) + '</b></div>' : '') + (desk && i.vatAmount != null ? '<div><span>VAT' + (i.vatRate ? ' (' + esc(i.vatRate) + '%)' : '') + '</span><b>' + money(i.vatAmount) + '</b></div>' : '') + '</div>' +
+      ((phone || mail) ? '<div class="m-qa">' + (phone ? '<a class="m-qa-b" href="tel:' + esc(phone.replace(/[^\d+]/g, '')) + '">' + ic('phone') + 'Call</a>' : '') + (wa ? '<a class="m-qa-b" href="https://wa.me/' + wa + '" target="_blank" rel="noopener">' + ic('chat') + 'WhatsApp</a>' : '') + (mail ? '<a class="m-qa-b" href="mailto:' + esc(mail) + '">' + ic('mail') + 'Mail</a>' : '') + '</div>' : '') +
+      (desk ? '<div class="m-sec">Do something</div><div class="m-big" id="m-big">' + grid + '</div>' : '') +
+      (desk && i.siteAddress ? '<div class="m-sec">Site</div><div class="d-note">' + esc(i.siteAddress) + '</div>' : '') +
+      (desk && i.notes ? '<div class="m-sec">Notes</div><div class="d-note">' + esc(i.notes) + '</div>' : '') +
       '<div class="m-sec">What happened</div><div class="m-tl" id="m-tl">' + timelineHtml(i, s, pays) + '</div><div id="m-li">' + lineHtml(lines) + '</div>' +
-      '<div class="m-sec">Do something</div><div class="m-big" id="m-big">' + grid + '</div>');
+      (desk ? '<div id="d-pay">' + payHtml(pays) + '</div><div id="d-notes"></div>' : '<div class="m-sec">Do something</div><div class="m-big" id="m-big">' + grid + '</div>'));
     if (!sh) return;
+    if (desk && i.jobId && row) {       // the portal's own chase notes box, moved in here (its buttons keep working) and put back on close
+      var det = row.nextElementSibling, sec = det && $('.inv-chase-section', det), slot = $('#d-notes', sh.root);
+      if (sec && slot) {
+        slot.appendChild(sec);
+        var th = $('[data-chasejob]', sec); if (th && typeof _loadChaseNotes === 'function') safe(function () { _loadChaseNotes(i.jobId, th); });
+        var home = $('.inv-detail-cell', det);
+        sh.onClose = function () { if (home && home.isConnected) home.appendChild(sec); };
+      }
+    }
     $('#m-big', sh.root).onclick = function (e) {
       var b = e.target.closest('button[data-a]'); if (!b) return;
       sh.close();
@@ -1416,9 +1531,10 @@
         if (sh.closed) return;
         var ls = d.items || [], ps = d.payments || [];
         _invDescCache[i.id] = Object.assign({}, cache, { lineItems: ls, payments: ps, desc: cache.desc || '' });
-        var tl = $('#m-tl', sh.root), li = $('#m-li', sh.root);
+        var tl = $('#m-tl', sh.root), li = $('#m-li', sh.root), pe = $('#d-pay', sh.root);
         if (tl) tl.innerHTML = timelineHtml(i, s, ps);
         if (li) li.innerHTML = lineHtml(ls);
+        if (pe) pe.innerHTML = payHtml(ps);
       } catch (e) { /* the timeline above is still right */ }
     }
   }

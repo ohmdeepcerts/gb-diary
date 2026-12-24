@@ -7380,7 +7380,7 @@ function _injectInvoiceCSS() {
     .stmt-type-dot.inv{background:#ef4444}
     .stmt-type-dot.pay{background:#22c55e}
     @media print{
-      #view-statements .app-header,.stmt-search-wrap,.stmt-aging-row{display:none!important}
+      #view-statements .app-header,.stmt-search-wrap,.stmt-aging-row,.stmt-off-wrap{display:none!important}
       #view-statements{display:block!important;overflow:visible!important}
       #stmt-body{overflow:visible!important}
     }
@@ -9408,9 +9408,47 @@ async function _loadStatement(contactIdOrIds, contactName) {
   _renderStatement(primaryId, contactName, invoices, payments, totals);
 }
 
-function _renderStatement(contactId, contactName, invoices, payments, totals) {
+// Voided invoices and unsent drafts are never owed. They stay out of every total, the
+// timeline and the running balance, and are listed behind their own buttons instead.
+function _stmtOffHTML(list, boxId, label, note, payTotal) {
+  if (!list.length) return { btn: '', box: '' };
+  const n = list.length, word = n === 1 ? 'invoice' : 'invoices';
+  const rows = list.map(i => {
+    const d = i.issuedAt || i.dueAt, paid = Number(i.paidAmount || 0);
+    return `<tr class="stmt-row">
+      <td>${d ? new Date(d).toLocaleDateString('en-GB') : '—'}</td>
+      <td>${esc(i.invoiceNo || '')}</td>
+      <td style="font-size:11px;color:var(--accent)">${i.jobNo ? esc(i.jobNo) : '—'}</td>
+      <td>${i.notes ? esc(i.notes) : '<span style="color:var(--muted)">—</span>'} ${_invStatusBadge(i.effectiveStatus)}</td>
+      <td style="font-size:11px;color:var(--muted);max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(i.siteAddress || '')}</td>
+      <td style="text-align:right;color:var(--muted)">${_invFmt(i.total)}</td>
+      <td style="text-align:right;color:var(--muted)">${paid ? _invFmt(paid) : '—'}</td>
+    </tr>`;
+  }).join('');
+  return {
+    btn: `<button type="button" class="vbtn" data-off="${boxId}" data-show="Show ${n} ${label} ${word}" data-hide="Hide ${label} ${word}" style="font-size:11px;padding:6px 14px;border:1px solid var(--border);background:var(--surface);color:var(--text);text-transform:none;letter-spacing:0;font-weight:600;border-radius:6px">Show ${n} ${label} ${word}</button>`,
+    box: `<div class="stmt-off-wrap" id="${boxId}" style="display:none;padding:6px 12px 12px">
+      <div style="font-size:11px;color:var(--muted);margin:4px 0 6px">${note}${payTotal > 0 ? ` ${_invFmt(payTotal)} was recorded as received against ${n === 1 ? 'it' : 'them'} — check it was refunded or moved to another invoice.` : ''}</div>
+      <div style="overflow-x:auto"><table class="stmt-timeline"><thead><tr>
+        <th>Date</th><th>Invoice #</th><th>Job #</th><th>Description / Notes</th><th>Site</th>
+        <th style="text-align:right">Total</th><th style="text-align:right">Paid</th>
+      </tr></thead><tbody>${rows}</tbody></table></div>
+    </div>`
+  };
+}
+
+function _renderStatement(contactId, contactName, allInvoices, allPayments, totals) {
   const contentEl = document.getElementById('stmt-content');
   if (!contentEl) return;
+
+  const voidedInvs = allInvoices.filter(i => i.effectiveStatus === 'void');
+  const draftInvs  = allInvoices.filter(i => i.effectiveStatus === 'draft');
+  const invoices   = allInvoices.filter(i => i.effectiveStatus !== 'void' && i.effectiveStatus !== 'draft');
+  const _offIds    = new Set([...voidedInvs, ...draftInvs].map(i => i.id));
+  const payments   = allPayments.filter(p => !_offIds.has(p.invoiceId));
+  const voidBlock  = _stmtOffHTML(voidedInvs, 'stmt-off-void', 'voided', 'Voided invoices are cancelled, so they are not counted in the totals or the balance above.',
+    voidedInvs.reduce((s, i) => s + Number(i.paidAmount || 0), 0));
+  const draftBlock = _stmtOffHTML(draftInvs, 'stmt-off-draft', 'draft', 'Drafts have not been sent yet, so they are not counted as owed.', 0);
 
   const totalInvoiced = invoices.reduce((s,i) => s + (i.total||0), 0);
   const totalPaid     = invoices.reduce((s,i) => s + (i.paidAmount||0), 0);
@@ -9492,7 +9530,16 @@ function _renderStatement(contactId, contactName, invoices, payments, totals) {
         <tbody>${timelineRows||'<tr><td colspan="8" style="text-align:center;padding:20px;color:var(--muted)">No transactions found</td></tr>'}</tbody>
       </table>
     </div>
+    ${voidBlock.btn || draftBlock.btn ? `<div class="stmt-off-wrap" style="padding:12px 12px 0;display:flex;gap:8px;flex-wrap:wrap">${voidBlock.btn}${draftBlock.btn}</div>` : ''}
+    ${voidBlock.box}${draftBlock.box}
   `;
+  contentEl.querySelectorAll('[data-off]').forEach(b => b.addEventListener('click', () => {
+    const box = document.getElementById(b.dataset.off);
+    if (!box) return;
+    const show = box.style.display === 'none';
+    box.style.display = show ? '' : 'none';
+    b.textContent = show ? b.dataset.hide : b.dataset.show;
+  }));
 }
 
 // ── EMAILS VIEW ────────────────────────────────────────────────────────────────
@@ -10059,6 +10106,28 @@ function _dirFormatWA(phone) {
 
 async function _dirFetchAll(force) {
   if (_dirContacts && !force) return _dirContacts;
+  // Fast way: every contact type in pages of 100 (the most the portal allows), about 7 requests
+  // instead of 128. The portal reports each type's total, so the result is checked against it;
+  // if anything fails or comes back short we fall through to the old letter-by-letter search.
+  try {
+    const fastTypes = ['landlord','agency','agent','builder'];
+    const got = new Map();
+    let complete = true;
+    await Promise.all(fastTypes.map(async t => {
+      const first = await trpcQuery('directory.contacts.list', { type: t, pageSize: 100, page: 1 });
+      const total = Number(first?.total);
+      if (!Array.isArray(first?.items) || !Number.isFinite(total)) { complete = false; return; }
+      const more = await Promise.all(Array.from({ length: Math.max(0, Math.ceil(total / 100) - 1) },
+        (_, k) => trpcQuery('directory.contacts.list', { type: t, pageSize: 100, page: k + 2 })));
+      const items = [first, ...more].flatMap(r => r?.items || []);
+      if (items.length < total) complete = false;
+      for (const c of items) if (!got.has(c.id)) got.set(c.id, c);
+    }));
+    if (complete && got.size) {
+      _dirContacts = Array.from(got.values()).sort((a, b) => (a.name||'').localeCompare(b.name||''));
+      return _dirContacts;
+    }
+  } catch(e) { /* use the slow way below */ }
   const letters = ['a','e','i','o','u','b','c','d','f','g','h','j','k','l','m','n','p','r','s','t','w','y','0','1','2','3','4','5','6','7','8','9'];
   const types = ['landlord','agency','agent','builder'];
   const seen = new Map();
