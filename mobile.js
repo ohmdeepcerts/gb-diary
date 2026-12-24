@@ -1258,12 +1258,21 @@
     // part of them, so the last unfiltered list is kept and used instead; otherwise tapping a bar would make the chart vanish.
     var narrowed = !!(safe(function () { return _invQuery || _invDateFrom || _invDateTo; }, '')) || safe(function () { return _invView; }, 'outstanding') !== 'outstanding';
     if (!narrowed) snap = all.slice();
-    var src = snap || all, open = src.filter(function (i) { return invInfo(i).open; });
+    // Computer: the top card follows the filters (tab, search, dates, amounts, chase, owner) over every loaded invoice, not just this page.
+    // The phone keeps showing the whole business whatever is filtered.
+    var cur = curAge(), vw = safe(function () { return _invView; }, 'outstanding');
+    var dset = desk ? deskSet(all) : null, dnar = desk && deskNarrowed();
+    var src = desk ? dset : (snap || all), open = src.filter(function (i) { return invInfo(i).open; });
     var owed = tot.owedPence != null ? tot.owedPence / 100 : open.reduce(function (s, i) { return s + invInfo(i).bal; }, 0);
+    if (dnar) owed = vw === 'draft' ? src.reduce(function (s, i) { return s + (invInfo(i).k === 'draft' ? invInfo(i).bal : 0); }, 0)
+      : vw === 'paid' ? src.reduce(function (s, i) { return s + (invInfo(i).k === 'paid' ? Number(i.total || 0) : 0); }, 0)
+      : open.reduce(function (s, i) { return s + invInfo(i).bal; }, 0);
     // ageing buckets (money still owed, by how late it is)
-    var bk = {}; AGES.forEach(function (a) { bk[a.k] = { n: 0, v: 0 }; });
-    open.forEach(function (i) { var s = invInfo(i), b = bk[ageKey(s.late)]; b.n++; b.v += s.bal; });
-    var sum = open.reduce(function (s, i) { return s + invInfo(i).bal; }, 0), cur = curAge();
+    function buckets(list) { var b = {}; AGES.forEach(function (a) { b[a.k] = { n: 0, v: 0 }; }); list.forEach(function (i) { var s = invInfo(i), x = b[ageKey(s.late)]; x.n++; x.v += s.bal; }); return b; }
+    var bk = buckets(open), sum = open.reduce(function (s, i) { return s + invInfo(i).bal; }, 0);
+    // while one bar is picked, the bar keeps showing every age (from the last full list) so another one can be picked without clearing first
+    var bkBar = bk, sumBar = sum;
+    if (desk && cur && snap) { var so = snap.filter(function (i) { return invInfo(i).open; }); bkBar = buckets(so); sumBar = so.reduce(function (s, i) { return s + invInfo(i).bal; }, 0); }
     // who owes the most
     var by = {};
     open.forEach(function (i) { var nm = (i.contactName || '').trim(); if (!nm) return; var g = by[nm] || (by[nm] = { nm: nm, v: 0, n: 0 }); g.v += invInfo(i).bal; g.n++; });
@@ -1277,17 +1286,28 @@
     var never = open.filter(function (i) { return !_invWaLog[i.id] && !lastEmail(i.id) && invInfo(i).late > 0; }).length;
     if (never) parts.push('<b>' + never + '</b> overdue ' + (never === 1 ? 'invoice has' : 'invoices have') + ' never been chased.');
     var basis = src.length >= 500 ? src.length + ' loaded, not all' : src.length + ' invoices';
+    if (desk) basis = (dnar ? src.length + (src.length === 1 ? ' invoice' : ' invoices') : 'all of them') + (all.length >= 500 ? ' \u00b7 500 loaded, not all' : '');
     var money_ = document.createElement('div'); money_.id = 'm-money';
-    var seg = AGES.map(function (a) { var b = bk[a.k]; return b.v > 0 ? '<button type="button" data-age="' + a.k + '" class="' + (cur === a.k ? 'on' : '') + '" style="flex:' + Math.max(b.v, sum * 0.035) + ';background:' + a.col + '" aria-label="' + a.t + '"></button>' : ''; }).join('');
-    var leg = AGES.map(function (a) { var b = bk[a.k]; return b.n ? '<button type="button" data-age="' + a.k + '" class="' + (cur === a.k ? 'on' : '') + '"><i style="background:' + a.col + '"></i><b>' + money(b.v).replace('.00', '') + '</b><span>' + a.t + '</span></button>' : ''; }).join('');
+    var seg = AGES.map(function (a) { var b = bkBar[a.k]; return b.v > 0 ? '<button type="button" data-age="' + a.k + '" class="' + (cur === a.k ? 'on' : '') + '" style="flex:' + Math.max(b.v, sumBar * 0.035) + ';background:' + a.col + '" aria-label="' + a.t + '"></button>' : ''; }).join('');
+    var leg = AGES.map(function (a) { var b = bkBar[a.k]; return b.n ? '<button type="button" data-age="' + a.k + '" class="' + (cur === a.k ? 'on' : '') + '"><i style="background:' + a.col + '"></i><b>' + money(b.v).replace('.00', '') + '</b><span>' + a.t + '</span></button>' : ''; }).join('');
+    // the top card's words and counts: the whole business when nothing is filtered, otherwise what the current view holds (computer only)
+    var heroK = 'Owed to you', chipsH = '<button type="button" data-go="overdue"><b>' + (tot.overdue != null ? tot.overdue : '\u2014') + '</b> overdue</button><button type="button" data-go="draft"><b>' + (tot.drafts != null ? tot.drafts : '\u2014') + '</b> drafts</button>';
+    if (dnar) {
+      var nLate = src.filter(function (i) { return invInfo(i).k === 'late'; }).length, nDraft = src.filter(function (i) { return invInfo(i).k === 'draft'; }).length;
+      heroK = vw === 'draft' ? 'Drafts, not sent yet' : vw === 'paid' ? 'Paid' : vw === 'overdue' ? 'Overdue in this view' : vw === 'all' ? 'Still owed in this view' : 'Owed in this view';
+      chipsH = vw === 'paid' ? '<button type="button" data-go="paid"><b>' + src.length + '</b> paid</button>'
+        : vw === 'draft' ? '<button type="button" data-go="draft"><b>' + src.length + '</b> drafts</button>'
+        : (nLate ? '<button type="button" data-go="overdue"><b>' + nLate + '</b> overdue</button>' : '') + (nDraft ? '<button type="button" data-go="draft"><b>' + nDraft + '</b> drafts</button>' : '');
+      if (tot.owedPence != null) heroK += '<em class="m-hero-all">all invoices: ' + money(tot.owedPence / 100).replace('.00', '') + ' owed</em>';
+    }
     var fl = $$('#inv-top [data-chasefil]').map(function (c) { var k = c.dataset.chasefil || ''; return '<button type="button" data-chase="' + esc(k) + '" class="' + (c.classList.contains('active') ? 'on' : '') + '">' + esc(CHASE_LBL[k] != null ? CHASE_LBL[k] : c.textContent.trim()) + '</button>'; }).join('');
     var act = [];
     if (cur) act.push('<button type="button" data-clear="age">' + esc(AGES.filter(function (a) { return a.k === cur; })[0].t) + (cur === 'nd' ? '' : ' late') + ic('x') + '</button>');
     if (safe(function () { return _invQuery; }, '')) act.push('<button type="button" data-clear="q">\u201c' + esc(_invQuery) + '\u201d' + ic('x') + '</button>');
     money_.innerHTML =
-      '<div class="m-hero"><div class="m-hero-k">Owed to you</div><div class="m-hero-amt" id="m-hero-amt">' + money(heroShown == null ? 0 : heroShown) + '</div>' +
-      '<div class="m-hero-chips"><button type="button" data-go="overdue"><b>' + (tot.overdue != null ? tot.overdue : '\u2014') + '</b> overdue</button><button type="button" data-go="draft"><b>' + (tot.drafts != null ? tot.drafts : '\u2014') + '</b> drafts</button></div>' +
-      (sum > 0 ? '<div class="m-age"><div class="m-age-t"><span>How late is it?</span><em>' + basis + '</em></div><div class="m-age-bar">' + seg + '</div><div class="m-age-leg">' + leg + '</div></div>' : '') + '</div>' +
+      '<div class="m-hero' + (dnar && vw === 'paid' ? ' is-paid' : dnar && vw === 'draft' ? ' is-draft' : '') + '"><div class="m-hero-k">' + heroK + '</div><div class="m-hero-amt" id="m-hero-amt">' + money(heroShown == null ? 0 : heroShown) + '</div>' +
+      '<div class="m-hero-chips">' + chipsH + '</div>' +
+      (sumBar > 0 ? '<div class="m-age"><div class="m-age-t"><span>How late is it?</span><em>' + basis + '</em></div><div class="m-age-bar">' + seg + '</div><div class="m-age-leg">' + leg + '</div></div>' : '') + '</div>' +
       (parts.length ? '<div class="m-sum">' + ic('spark') + '<p>' + parts.join(' ') + '</p></div>' : '') +
       (deb.length ? '<div class="m-sec">Biggest balances</div><div class="m-deb">' + deb.map(function (g) { return '<button type="button" class="m-deb-c" data-q="' + esc(g.nm) + '"><span class="m-av" style="--h:' + hueOf(g.nm) + '">' + esc(initialsOf(g.nm)) + '</span><b>' + money(g.v).replace('.00', '') + '</b><span class="n">' + esc(g.nm) + '</span><em>' + g.n + (g.n === 1 ? ' invoice' : ' invoices') + '</em></button>'; }).join('') + '</div>' : '') +
       (fl ? '<div class="m-fl"><span class="m-fl-l">Chasing</span>' + fl + '</div>' : '') + (act.length ? '<div class="m-act">' + act.join('') + '</div>' : '');
@@ -1362,9 +1382,36 @@
     var cols = [['dueAt', 'Due'], ['total', 'Amount'], ['invoiceNo', 'Invoice #'], ['issuedAt', 'Issued'], ['contactName', 'Contact']];
     var all = rows.length && rows.every(function (r) { var c = $('.inv-row-cb', r); return c && c.checked; });
     return '<div class="d-lh"><label class="d-all"><input type="checkbox" id="d-selall"' + (all ? ' checked' : '') + '> Select all</label>' +
-      '<span class="d-cnt">' + rows.length + ' shown \u00b7 ' + safe(function () { return _invTotal; }, rows.length) + ' in this view \u00b7 total ' + money(safe(function () { return _invViewTotal; }, 0)) + '</span>' +
+      '<span class="d-cnt">' + rows.length + ' shown \u00b7 ' + deskCount().n + ' in this view \u00b7 total ' + money(deskCount().t) + '</span>' +
       '<span class="d-sort"><em>Sort</em>' + cols.map(function (c) { var on = by === c[0]; return '<button type="button" data-dsort="' + c[0] + '" class="' + (on ? 'on' : '') + '">' + c[1] + (on ? (dir === 'asc' ? ' \u2191' : ' \u2193') : '') + '</button>'; }).join('') + '</span></div>';
   }
+  // Computer only: is anything narrowing the list (a tab other than Outstanding, search, contact type, dates, amounts, chase, owner, age chip)?
+  function deskNarrowed() { return !!safe(function () { return _invView !== 'outstanding' || _invQuery || _invContactType || _invDateFrom || _invDateTo || _invAmtMin || _invAmtMax || _invChaseFilter || _invOwnerFilter || _invAgingChip; }, false); }
+  // Computer only: every loaded invoice that passes the same filters as the list. The list shows 25 at a time, but the top card and the
+  // counts speak for all of them. (The tab, search, contact type and due dates were already applied by the server when the list loaded.)
+  function deskSet(all) {
+    return safe(function () {
+      var amtMin = _invAmtMin ? parseFloat(_invAmtMin) : null, amtMax = _invAmtMax ? parseFloat(_invAmtMax) : null;
+      var dfrom = _invDateFrom ? new Date(_invDateFrom) : null, dto = _invDateTo ? new Date(_invDateTo + 'T23:59:59') : null;
+      return all.filter(function (inv) {
+        if (typeof _invAgingFilter === 'function' && !_invAgingFilter(inv)) return false;
+        var bal = inv.balance != null ? inv.balance : ((inv.total || 0) - (inv.paidAmount || 0)), amt = bal <= 0 ? (inv.total || 0) : bal;
+        if (amtMin !== null && amt < amtMin) return false;
+        if (amtMax !== null && amt > amtMax) return false;
+        if (dfrom && inv.dueAt && new Date(inv.dueAt) < dfrom) return false;
+        if (dto && inv.dueAt && new Date(inv.dueAt) > dto) return false;
+        var ch = _invChaseFilter;
+        if (ch === 'not-wa' && _invWaLog[inv.id]) return false;
+        if (ch === 'not-email' && (_invEmailLog[inv.id] || _invEmailSeen[inv.id])) return false;
+        if (ch === 'not-both' && (_invWaLog[inv.id] || _invEmailLog[inv.id] || _invEmailSeen[inv.id])) return false;
+        if (ch === 'wa-7d+') { var wa = _invWaLog[inv.id]; if (wa && (Date.now() - new Date(wa.time).getTime()) < 7 * 86400000) return false; }
+        if (_invOwnerFilter === 'unassigned' && _invOwnerMap[inv.id]) return false;
+        if (_invOwnerFilter && _invOwnerFilter !== 'unassigned' && _invOwnerMap[inv.id] !== _invOwnerFilter) return false;
+        return true;
+      });
+    }, all);
+  }
+  function deskCount() { var s = deskSet(safe(function () { return _invAllItems; }, [])); return { n: s.length, t: s.reduce(function (x, i) { return x + Number(i.total || 0); }, 0) }; }
   // Computer only, Rows layout: the summary block (owed, ageing bar, biggest balances) can be hidden to fit more rows
   function deskSummaryOff() { try { return localStorage.getItem('gb_inv_sum') === 'off'; } catch (e) { return false; } }
   // Computer only, Rows layout: the line above the rows (how many, hide summary) and the column heads (the sortable ones sort like the Sort box)
@@ -1372,7 +1419,8 @@
     var by = safe(function () { return _invSortBy; }, 'dueAt'), dir = safe(function () { return _invSortDir; }, 'asc');
     var all = rows.length && rows.every(function (r) { var c = $('.inv-row-cb', r); return c && c.checked; });
     var th = function (col, lbl) { var on = by === col; return '<button type="button" data-dsort="' + col + '" class="' + (on ? 'on' : '') + '">' + lbl + (on ? (dir === 'asc' ? ' \u2191' : ' \u2193') : '') + '</button>'; };
-    return '<div class="d-lh"><span class="d-cnt">' + rows.length + ' shown \u00b7 ' + safe(function () { return _invTotal; }, rows.length) + ' in this view \u00b7 total ' + money(safe(function () { return _invViewTotal; }, 0)) + '</span>' +
+    var dc = deskCount();
+    return '<div class="d-lh"><span class="d-cnt">' + rows.length + ' shown \u00b7 ' + dc.n + ' in this view \u00b7 total ' + money(dc.t) + '</span>' +
       '<button type="button" class="d-sumtog" data-dsum="1">' + (deskSummaryOff() ? 'Show summary' : 'Hide summary') + '</button></div>' +
       '<div class="d-rh"><label class="d-all" title="Select all"><input type="checkbox" id="d-selall"' + (all ? ' checked' : '') + '></label>' +
       '<span class="h-no">' + th('invoiceNo', 'Invoice') + '</span><span class="h-who">' + th('contactName', 'Client') + '</span><span class="h-desc">Work</span>' +
@@ -1477,6 +1525,7 @@
     var view = $('#view-invoices.active'), bar = $('#inv-top .inv-filter-bar');
     if (!view || !bar || isPhone()) return;
     var old = $('#d-layout', bar); if (old) old.remove();
+    var stale = $('#d-acts'); if (stale) stale.remove();                      // last time's box in the page header (the buttons inside it were rebuilt since)
     var cur = deskLayout(), b = document.createElement('span'); b.id = 'd-layout'; b.className = 'd-seg'; b.setAttribute('role', 'group'); b.setAttribute('aria-label', 'How to show the invoices');
     [['cards', 'Cards', 'Show the invoices as cards'], ['rows', 'Rows', 'Show the invoices as compact rows, one per line'], ['table', 'Table', 'Show the original table with every column']].forEach(function (o) {
       var x = document.createElement('button'); x.type = 'button'; x.dataset.lay = o[0]; x.textContent = o[1]; x.title = o[2]; x.setAttribute('aria-pressed', cur === o[0] ? 'true' : 'false'); if (cur === o[0]) x.className = 'on'; b.appendChild(x);
@@ -1486,20 +1535,20 @@
       try { localStorage.setItem('gb_inv_layout', x.dataset.lay); } catch (er) {}
       safe(function () { _renderInvoicePage(); });
     };
-    var st = $('#inv-stmt-btn', bar); bar.insertBefore(b, st ? st.nextSibling : null);
-    // cards and rows: CSV, Statement and the switch go into one box so the page can keep them together on one line (the original table stays as it was)
-    if (cur !== 'table') {
-      var csv = $('#inv-csv-btn', bar), w = document.createElement('div'); w.id = 'd-acts';
-      bar.insertBefore(w, csv || b);
-      [csv, st, b].forEach(function (x) { if (x) w.appendChild(x); });
-    }
+    var st = $('#inv-stmt-btn', bar);
+    if (cur === 'table') { bar.insertBefore(b, st ? st.nextSibling : null); return; }      // the original table keeps its own filter bar as it was
+    // cards and rows: CSV, Statement and the switch move up into the empty space of the page header (beside the title), which frees a whole line
+    var csv = $('#inv-csv-btn', bar), w = document.createElement('div'); w.id = 'd-acts';
+    [csv, st, b].forEach(function (x) { if (x) w.appendChild(x); });
+    var hd = $('#view-invoices > .app-header'), rf = hd && $('#inv-refresh-btn', hd);
+    if (hd) hd.insertBefore(w, rf || null); else bar.appendChild(w);
   }
   function installMoney() {
     if (typeof _renderInvoicePage !== 'function' || window._renderInvoicePage._m) return;
     var orig = window._renderInvoicePage;
     window._renderInvoicePage = function () {
       var r = orig.apply(this, arguments);
-      if (isPhone()) safe(paintMoney); else { safe(deskToolbar); safe(paintMoney); }       // on a computer paintMoney also puts the table back when "Table view" is chosen
+      if (isPhone()) { safe(function () { var a = $('#d-acts'); if (a) a.remove(); }); safe(paintMoney); } else { safe(deskToolbar); safe(paintMoney); }       // on a computer paintMoney also puts the table back when "Table view" is chosen
       return r;
     };
     window._renderInvoicePage._m = true;

@@ -27,8 +27,8 @@
   #view-invoices.d-mon .inv-filter-bar input, #view-invoices.d-mon .inv-filter-bar select { min-height: 36px; padding: 0 12px; border-radius: 10px; font-size: 13px; background: var(--bg2); color: var(--text); }
   #view-invoices.d-mon .inv-filter-bar input:focus, #view-invoices.d-mon .inv-filter-bar select:focus { outline: 2px solid rgba(96,165,250,.5); outline-offset: 0; border-color: #60a5fa; }
   #view-invoices.d-mon .inv-filter-bar > button { min-height: 36px; padding: 0 15px !important; border-radius: 10px !important; font-size: 13px !important; }
-  /* ── Fewer lines: the tabs, the Chase chips and the buttons share one line, search + the other boxes the next ──
-     (the original page stacks the five groups on five lines; the controls themselves are the same ones) */
+  /* ── Fewer lines: the tabs and the Chase chips share the first line, search + the other boxes the second; CSV, Statement and the
+     Cards | Rows | Table switch sit up in the page header beside the title (the original page stacks it all on five lines) ── */
   #view-invoices.d-mon #inv-top { display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; row-gap: 8px; padding: 12px 22px; }
   #view-invoices.d-mon #inv-top > .inv-tabs { order: 1; padding: 0; margin: 0; width: auto; }
   #view-invoices.d-mon #inv-top > .inv-aging-row { order: 2; padding: 0; margin: 0; width: auto; }
@@ -36,14 +36,10 @@
   #view-invoices.d-mon #inv-top #inv-search { order: 5; flex: 1 1 240px; min-width: 200px; width: auto; }
   #view-invoices.d-mon #inv-top #inv-ct, #view-invoices.d-mon #inv-top #inv-sort { order: 6; }
   #view-invoices.d-mon #inv-top #inv-date-from, #view-invoices.d-mon #inv-top #inv-date-from ~ * { order: 7; }
-  #view-invoices.d-mon #inv-top #d-acts { order: 8; margin-left: auto; display: flex; gap: 8px; }   /* CSV, Statement and Table view stay together */
-  #view-invoices.d-mon #d-acts > button { min-height: 36px; padding: 0 15px !important; border-radius: 10px !important; font-size: 13px !important; }
-  @media (min-width: 1300px) {                      /* wide enough: the buttons join the first line and search starts the second */
-    #view-invoices.d-mon #inv-top #d-acts { order: 3; }
-    #view-invoices.d-mon #inv-top::after { content: ''; order: 4; flex: 0 0 100%; height: 0; }
-    /* the Overdue tab has one more line of Age chips: the buttons then end the search line instead of sitting alone on a line */
-    #view-invoices.d-mon #inv-top:has(> .inv-aging-row ~ .inv-aging-row) #d-acts { order: 8; }
-  }
+  #view-invoices.d-mon #inv-top::after { content: ''; order: 4; flex: 0 0 100%; height: 0; }   /* search always starts the second line */
+  #view-invoices.d-mon #d-acts { display: flex; align-items: center; gap: 8px; margin-right: 10px; }   /* in the page header */
+  #view-invoices.d-mon #d-acts > button { min-height: 30px; padding: 0 12px !important; border-radius: 9px !important; font-size: 12px !important; }
+  #view-invoices.d-mon #d-acts .d-seg button { min-height: 28px; padding: 0 11px; font-size: 12px; }
 
   /* the Cards | Rows | Table switch: small like the CSV button beside it on the original table, bigger on the new look */
   #view-invoices .d-seg { display: inline-flex; align-items: stretch; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: var(--surface); flex-shrink: 0; }
@@ -69,6 +65,10 @@
   #m-money { display: grid; grid-template-columns: minmax(360px, 460px) minmax(0, 1fr); gap: 14px 20px; align-items: start; }
   #m-money > .m-hero { grid-column: 1; grid-row: 1 / span 4; position: relative; overflow: hidden; border-radius: 24px; padding: 22px 22px 14px; color: #fff; background: radial-gradient(120% 95% at 100% 0%, rgba(225,37,27,.5), transparent 58%), radial-gradient(90% 80% at 0% 100%, rgba(99,102,241,.28), transparent 60%), linear-gradient(150deg, #1c2640, #0a0f1d); box-shadow: 0 12px 32px rgba(0,0,0,.25); }
   .m-hero-k { font-size: 12px; font-weight: 800; letter-spacing: .8px; text-transform: uppercase; opacity: .78; }
+  /* the Paid and Drafts tabs tint the card green / violet instead of the "owed" red glow */
+  #m-money > .m-hero.is-paid { background: radial-gradient(120% 95% at 100% 0%, rgba(34,197,94,.42), transparent 58%), radial-gradient(90% 80% at 0% 100%, rgba(99,102,241,.22), transparent 60%), linear-gradient(150deg, #14302a, #0a0f1d); }
+  #m-money > .m-hero.is-draft { background: radial-gradient(120% 95% at 100% 0%, rgba(168,85,247,.42), transparent 58%), radial-gradient(90% 80% at 0% 100%, rgba(99,102,241,.22), transparent 60%), linear-gradient(150deg, #231c40, #0a0f1d); }
+  .m-hero-all { display: block; margin-top: 3px; font-style: normal; font-size: 11px; font-weight: 600; letter-spacing: 0; text-transform: none; opacity: .85; }
   .m-hero-amt { font-size: 46px; line-height: 1.1; font-weight: 800; letter-spacing: -1.4px; font-variant-numeric: tabular-nums; margin: 4px 0 14px; }
   .m-hero-chips { display: flex; gap: 8px; flex-wrap: wrap; }
   .m-hero-chips button { min-height: 36px; padding: 0 15px; border-radius: 999px; border: 1px solid rgba(255,255,255,.2); background: rgba(255,255,255,.09); color: #fff; font-size: 14px; cursor: pointer; }
