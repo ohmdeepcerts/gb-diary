@@ -56,7 +56,9 @@
   #view-invoices.d-mon #inv-body { display: flex; flex-direction: column; gap: 16px; padding: 18px 22px 30px !important; }   /* !important: the page sets its own padding inline */
   #view-invoices.d-mon #inv-body > :not(#m-money):not(#m-ml):not(.inv-pager):not(.loading-row):not(.inv-bulk-bar) { display: none !important; }
   #view-invoices.d-mon #m-money { order: 1; }
-  #view-invoices.d-mon .inv-bulk-bar { order: 2; position: sticky; top: 0; z-index: 6; margin: 0; padding: 11px 18px; border-radius: 14px; font-size: 14px; background: #2563eb; box-shadow: 0 8px 24px rgba(37,99,235,.35); }
+  /* a sticky box sticks 18px below the top of this scrolling part (its top padding, line above), which left a strip where rows slid past
+     above it: top: -18px makes it stick flush under the filter box instead */
+  #view-invoices.d-mon .inv-bulk-bar { order: 2; position: sticky; top: -18px; z-index: 6; margin: 0; padding: 11px 18px; border-radius: 14px; font-size: 14px; background: #2563eb; box-shadow: 0 8px 24px rgba(37,99,235,.35); }
   #view-invoices.d-mon .inv-bulk-dl { padding: 6px 14px; border-radius: 9px; font-size: 13px; }
   #view-invoices.d-mon #m-ml { order: 3; }
   #view-invoices.d-mon .inv-pager { order: 4; padding: 6px 0 0; gap: 12px; }
@@ -183,7 +185,8 @@
   #m-ml.d-rowlist .d-lh { padding: 0 4px 2px; }
   .d-sumtog { margin-left: auto; min-height: 28px; padding: 0 13px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg2); color: var(--text2); font-size: 12px; font-weight: 700; cursor: pointer; }
   .d-sumtog:hover { border-color: var(--text3); color: var(--text); }
-  .d-rh { position: sticky; top: 0; z-index: 4; display: grid; grid-template-columns: var(--rc); column-gap: 12px; align-items: center; padding: 8px 15px 8px 19px; border-radius: 12px; background: var(--bg3); border: 1px solid var(--border); font-size: 11px; font-weight: 800; letter-spacing: .5px; text-transform: uppercase; color: var(--text2); }
+  /* the column header sticks flush under the filter box (top: -18px, see the bulk bar above); the shadow hides rows behind its rounded top corners */
+  .d-rh { position: sticky; top: -18px; box-shadow: 0 -12px 0 0 var(--bg); z-index: 4; display: grid; grid-template-columns: var(--rc); column-gap: 12px; align-items: center; padding: 8px 15px 8px 19px; border-radius: 12px; background: var(--bg3); border: 1px solid var(--border); font-size: 11px; font-weight: 800; letter-spacing: .5px; text-transform: uppercase; color: var(--text2); }
   .d-rh > span { min-width: 0; display: flex; align-items: center; gap: 4px; }
   .d-rh .h-amt { justify-content: flex-end; }
   .d-rh button { padding: 3px 8px; margin-left: -8px; border: 0; border-radius: 8px; background: transparent; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; }
