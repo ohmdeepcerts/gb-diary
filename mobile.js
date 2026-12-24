@@ -1268,7 +1268,7 @@
     if (deb[0] && deb[0].v > 0) parts.push(esc(deb[0].nm) + ' owes the most: ' + money(deb[0].v) + '.');
     var never = open.filter(function (i) { return !_invWaLog[i.id] && !lastEmail(i.id) && invInfo(i).late > 0; }).length;
     if (never) parts.push('<b>' + never + '</b> overdue ' + (never === 1 ? 'invoice has' : 'invoices have') + ' never been chased.');
-    var basis = src.length >= 500 ? 'latest ' + src.length + ' invoices' : src.length + ' invoices';
+    var basis = src.length >= 500 ? src.length + ' loaded, not all' : src.length + ' invoices';
     var money_ = document.createElement('div'); money_.id = 'm-money';
     var seg = AGES.map(function (a) { var b = bk[a.k]; return b.v > 0 ? '<button type="button" data-age="' + a.k + '" class="' + (cur === a.k ? 'on' : '') + '" style="flex:' + Math.max(b.v, sum * 0.035) + ';background:' + a.col + '" aria-label="' + a.t + '"></button>' : ''; }).join('');
     var leg = AGES.map(function (a) { var b = bk[a.k]; return b.n ? '<button type="button" data-age="' + a.k + '" class="' + (cur === a.k ? 'on' : '') + '"><i style="background:' + a.col + '"></i><b>' + money(b.v).replace('.00', '') + '</b><span>' + a.t + '</span></button>' : ''; }).join('');
