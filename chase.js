@@ -254,7 +254,7 @@ function buildMsg(c, items, step, links, short) {
   else if (step === 3) L.push('Hi ' + name + ', this is GB Electrical.', '', 'We have contacted you before about ' + (n > 1 ? 'the overdue invoices' : 'the overdue invoice') + ' below. The oldest is now ' + oldest + ' days past its due date.', '', lines, ...tot, '',
     'Please pay within 7 days, or call us today to let us know when payment will be made. If there is any problem with an invoice, please tell us now so we can put it right.', '', 'Thank you,', 'GB Electrical Team');
   else L.push('Hi ' + name + ', this is GB Electrical.', '', 'FINAL REMINDER: ' + (n > 1 ? 'the invoices below are' : 'the invoice below is') + ' now ' + oldest + ' days overdue.', '', lines, ...tot, '',
-    'Please pay in full within 5 days, or call us today to agree a payment date. If we do not hear from you we will have to take further steps to recover the balance.', '', 'GB Electrical Team');
+    'Please pay in full within 5 days, or call us today to agree a payment date.', '', 'GB Electrical Team');
   return L.join('\n');
 }
 const mailSubject = (items, step) => (step === 4 ? 'Final reminder' : 'Payment reminder') + ' - ' + (items.length > 1 ? items.length + ' overdue invoices' : 'invoice ' + items[0].no) + ' - ' + money(items.reduce((s, i) => s + i.bal, 0));
