@@ -7934,9 +7934,31 @@ function _renderInvoicePage() {
   _invApplyClientFilters();
   const topEl  = document.getElementById('inv-top');
   const bodyEl = document.getElementById('inv-body');
+  // The filter bar is rebuilt on every redraw, which throws away the box being typed in: remember it (and any text not searched yet)
+  const ae = document.activeElement;
+  const keep = (topEl && ae && ae.id && topEl.contains(ae)) ? { id: ae.id, type: ae.type, value: ae.value, s: ae.selectionStart, e: ae.selectionEnd } : null;
+  const oldSearch = document.getElementById('inv-search');
+  const phoneBar = !!(oldSearch && oldSearch.parentNode.classList.contains('m-inv-main'));   // the phone layout marks the search bar a moment after each redraw
   if (topEl)  topEl.innerHTML  = _buildInvTopHTML();
   if (bodyEl) bodyEl.innerHTML = _buildInvBodyHTML();
+  if (phoneBar) { const ns = document.getElementById('inv-search'); if (ns) ns.parentNode.classList.add('m-inv-main'); }   // mark it straight away so the box is not hidden (and cannot take the cursor) in between
   _wireInvControls();
+  if (keep) {
+    const first = document.getElementById(keep.id);
+    if (first && (keep.type === 'text' || keep.type === 'number') && first.value !== keep.value) first.value = keep.value;   // keep what was typed while the list was loading
+    const putBack = () => {
+      const el = document.getElementById(keep.id), cur = document.activeElement;
+      if (!el || cur === el || (cur && cur !== document.body)) return true;   // gone, already there, or the user clicked somewhere else: leave it
+      try {
+        el.focus({ preventScroll: true });
+        if (keep.s != null && el.setSelectionRange) el.setSelectionRange(keep.s, keep.e);
+        else if (keep.type === 'number') { const v = el.value; el.value = ''; el.value = v; }   // number boxes have no readable cursor: put it after the digits
+      } catch (x) { /* a box that cannot hold a cursor stays focused */ }
+      return document.activeElement === el;
+    };
+    // if the box cannot take the cursor yet (a layout that shows it a moment later), keep trying for a second or two
+    if (!putBack()) { let tries = 0; const t = setInterval(() => { if (putBack() || ++tries >= 25) clearInterval(t); }, 60); }
+  }
 }
 
 function _buildInvTopHTML() {
@@ -8349,7 +8371,7 @@ function _wireInvControls() {
     searchEl.addEventListener('input', () => {
       clearTimeout(_invSrchTimer);
       _invSrchTimer = setTimeout(async () => {
-        _invQuery = searchEl.value.trim();
+        _invQuery = (document.getElementById('inv-search') || searchEl).value.trim();   // the live box: the page may have been redrawn since the key press
         await _loadInvoices(true);
       }, 450);
     });
