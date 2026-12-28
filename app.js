@@ -3131,6 +3131,7 @@ let _qbAllQuotations  = [];         // all quotations from quotations.listForJob
 let _qbQuotationIdx   = 0;          // index of quote currently in editor
 
 function openQuotationBuilder(jobId) {
+  const pv = document.getElementById('qb-photo-preview'); if (pv && pv._close) pv._close();
   _qbJobId          = jobId;
   _qbPhotosSelected = new Set();
   _qbPhotoRefs      = new Map();
@@ -3163,6 +3164,7 @@ function openQuotationBuilder(jobId) {
 }
 
 function closeQuotationBuilder() {
+  const pv = document.getElementById('qb-photo-preview'); if (pv && pv._close) pv._close();
   document.getElementById('qb-overlay').classList.remove('qb-open');
   document.removeEventListener('keydown', _qbEscClose);
 }
@@ -3518,6 +3520,7 @@ function _qbBuildPhotosPanel() {
     const cnt = _qbPhotosSelected.size;
     const el = document.getElementById('qb-sel-count');
     if (el) el.textContent = `${cnt} photo${cnt !== 1 ? 's' : ''} selected for PDF`;
+    const pv = document.getElementById('qb-photo-preview'); if (pv && pv._refreshSel) pv._refreshSel();
   }));
   selRow.appendChild(mkBtn('None', () => {
     _qbPhotosSelected.clear();
@@ -3527,6 +3530,7 @@ function _qbBuildPhotosPanel() {
     const el = document.getElementById('qb-sel-count');
     if (el) el.textContent = '0 selected for PDF';
     _qbRefreshPhotoBadges();
+    const pv = document.getElementById('qb-photo-preview'); if (pv && pv._refreshSel) pv._refreshSel();
   }));
   panel.appendChild(selRow);
   return panel;
@@ -3539,17 +3543,25 @@ function _qbTogglePhotoSel(id, wrap) {
   const cnt = _qbPhotosSelected.size;
   const el = document.getElementById('qb-sel-count');
   if (el) el.textContent = `${cnt} photo${cnt !== 1 ? 's' : ''} selected for PDF`;
+  const pv = document.getElementById('qb-photo-preview'); if (pv && pv._refreshSel) pv._refreshSel();
   return _qbPhotosSelected.has(id);
 }
 
-// Quick-look window for a quotation photo: floats above the quotation, zoom with the wheel, + / - buttons or a
-// two-finger pinch, drag to move around, double-click (or double-tap) to jump in and out, arrows for next / back.
+// Where the user last left the photo window (kept until the page is reloaded)
+let _qbPvGeom = null;
+
+// Quick-look window for a quotation photo. A real floating window: it does not dim or block the quotation, so you can
+// keep it open beside your work. Drag the title bar to move it, drag any edge or corner to resize it, double-click the
+// title bar (or press Full screen) to fill the screen. Zoom with the wheel, + / - buttons or a two-finger pinch, drag the
+// picture to move around, double-click or double-tap to jump in and out, arrows for next / back.
 function _qbOpenLightbox(photos, startIdx, panel, grid) {
   const imgPhotos = photos.filter(a => a.meta?.mime?.startsWith('image/') || a.kind === 'signature');
   if (!imgPhotos.length) return;
   let idx = imgPhotos.findIndex(a => a === photos[startIdx]);
   if (idx < 0) idx = 0;
-  document.getElementById('qb-photo-preview')?.remove();
+  // already open: just show the photo that was clicked, in the same window
+  const open0 = document.getElementById('qb-photo-preview');
+  if (open0 && open0._showById) { open0._showById(imgPhotos[idx].id); return; }
 
   const touch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
   const BS = touch ? 46 : 36;                       // button size
@@ -3564,21 +3576,23 @@ function _qbOpenLightbox(photos, startIdx, panel, grid) {
     return b;
   };
 
+  // the full-screen layer lets clicks through; only the window itself takes them
   const ov = document.createElement('div');
   ov.id = 'qb-photo-preview';
-  ov.style.cssText = 'position:fixed;inset:0;z-index:5000;background:rgba(0,0,0,.72);display:flex;align-items:center;justify-content:center;padding:2vh 2vw;box-sizing:border-box';
+  ov.style.cssText = 'position:fixed;inset:0;z-index:5000;pointer-events:none';
   const win = document.createElement('div');
-  win.style.cssText = 'background:#16181d;color:#fff;border-radius:12px;box-shadow:0 24px 80px rgba(0,0,0,.7);width:min(1100px,96vw);height:min(88vh,920px);display:flex;flex-direction:column;overflow:hidden;font-size:13px';
+  win.style.cssText = 'position:absolute;pointer-events:auto;background:#16181d;color:#fff;display:flex;flex-direction:column;overflow:hidden;font-size:13px;box-sizing:border-box';
 
-  // top bar: what it is, tick-for-PDF, open full size, close
+  // title bar: drag it to move the window, double-click it to fill the screen
   const top = document.createElement('div');
-  top.style.cssText = 'display:flex;align-items:center;gap:8px;padding:8px 10px;flex-shrink:0;border-bottom:1px solid rgba(255,255,255,.1)';
+  top.style.cssText = 'display:flex;align-items:center;gap:8px;padding:8px 10px;flex-shrink:0;border-bottom:1px solid rgba(255,255,255,.1);touch-action:none;user-select:none;-webkit-user-select:none';
   const title = document.createElement('div');
   title.style.cssText = 'flex:1;min-width:0;font-weight:700;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
   const selBtn = mk('', 'Tick this photo for the PDF', 'font-size:14px;font-weight:700;gap:6px;padding:0 14px');
+  const maxBtn = mk('', 'Make this window fill the screen (double-click the title bar does the same)', 'font-size:14px;font-weight:700;gap:7px;padding:0 14px');
   const fullBtn = mk('&#8599;', 'Open the full-size photo in a new tab');
   const closeBtn = mk('&#10005;', 'Close (Esc)');
-  top.append(title, selBtn, fullBtn, closeBtn);
+  top.append(title, selBtn, maxBtn, fullBtn, closeBtn);
 
   // the picture area
   const stage = document.createElement('div');
@@ -3590,7 +3604,7 @@ function _qbOpenLightbox(photos, startIdx, panel, grid) {
   note.style.cssText = 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#cbd5e1;font-size:14px;pointer-events:none';
   stage.append(img, note);
   const mkSide = (html, title, css) => {
-    const b = mk(html, title, `position:absolute;top:50%;transform:translateY(-50%);width:${BS + 6}px;height:${BS + 6}px;border-radius:50%;background:rgba(0,0,0,.6);font-size:${touch ? 30 : 26}px;${css}`);
+    const b = mk(html, title, `position:absolute;top:50%;transform:translateY(-50%);width:${BS + 6}px;height:${BS + 6}px;border-radius:50%;font-size:${touch ? 30 : 26}px;${css}`);
     b.style.background = 'rgba(24,27,34,.92)'; b.style.border = '1px solid rgba(255,255,255,.35)';
     b.onmouseleave = () => { b.style.background = 'rgba(24,27,34,.92)'; };
     stage.appendChild(b);
@@ -3613,7 +3627,7 @@ function _qbOpenLightbox(photos, startIdx, panel, grid) {
 
   // bottom tools: zoom out, level, zoom in, fit
   const tools = document.createElement('div');
-  tools.style.cssText = 'display:flex;align-items:center;justify-content:center;gap:8px;padding:8px 10px;flex-shrink:0;border-top:1px solid rgba(255,255,255,.1)';
+  tools.style.cssText = 'display:flex;align-items:center;justify-content:center;gap:8px;padding:8px 10px calc(14px + env(safe-area-inset-bottom, 0px));flex-shrink:0;border-top:1px solid rgba(255,255,255,.1)';
   const outBtn = mk('&#8722;', 'Zoom out (-)');
   const pct = document.createElement('div');
   pct.style.cssText = 'min-width:56px;text-align:center;font-weight:700;font-variant-numeric:tabular-nums';
@@ -3625,8 +3639,97 @@ function _qbOpenLightbox(photos, startIdx, panel, grid) {
   tools.append(outBtn, pct, inBtn, fitBtn, hint);
 
   win.append(top, stage, strip, tools);
+
+  // window geometry (x, y, w, h in pixels) and full-screen state
+  const NARROW = () => window.innerWidth < 700;     // phones: always fills the screen, no moving or resizing
+  const MINW = 380, MINH = 320;
+  let maxed = false, realFs = false;
+  let g = _qbPvGeom ? Object.assign({}, _qbPvGeom) : null;
+  if (!g) { const W = window.innerWidth, H = window.innerHeight; g = { w: Math.min(1100, W * 0.96), h: Math.min(H * 0.88, 920), x: 0, y: 0 }; g.x = (W - g.w) / 2; g.y = (H - g.h) / 2; }
+  const clampGeom = () => {
+    const W = window.innerWidth, H = window.innerHeight;
+    g.w = Math.min(Math.max(g.w, MINW), W); g.h = Math.min(Math.max(g.h, MINH), H);
+    g.x = Math.min(Math.max(g.x, 0), W - g.w); g.y = Math.min(Math.max(g.y, 0), H - g.h);   // the whole window stays on screen
+  };
+  const handles = [];
+  const layout = () => {
+    const full = maxed || NARROW();
+    if (full) {
+      win.style.left = '0'; win.style.top = '0'; win.style.width = '100%'; win.style.height = '100%';
+      win.style.borderRadius = '0'; win.style.border = 'none'; win.style.boxShadow = 'none';
+    } else {
+      clampGeom();
+      win.style.left = g.x + 'px'; win.style.top = g.y + 'px'; win.style.width = g.w + 'px'; win.style.height = g.h + 'px';
+      win.style.borderRadius = '12px'; win.style.border = '1px solid rgba(255,255,255,.22)'; win.style.boxShadow = '0 18px 60px rgba(0,0,0,.65), 0 0 0 1px rgba(0,0,0,.4)';
+    }
+    handles.forEach(h => { h.style.display = full ? 'none' : ''; });
+    top.style.cursor = full ? '' : 'move';
+    maxBtn.style.display = NARROW() ? 'none' : '';
+    maxBtn.innerHTML = maxed
+      ? '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="1.5" y="4.5" width="9" height="9"/><path d="M5 4.5V1.5h9.5V11H11.5"/></svg>Exit full screen'
+      : '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M1.5 6V1.5H6M10 1.5h4.5V6M14.5 10v4.5H10M6 14.5H1.5V10"/></svg>Full screen';
+  };
+  const setMax = on => {
+    if (NARROW() || on === maxed) return;
+    maxed = on; layout();
+    if (on) { try { const r = ov.requestFullscreen && ov.requestFullscreen(); if (r && r.catch) r.catch(() => {}); } catch (_) { /* the page still fills the diary window */ } }
+    else if (document.fullscreenElement === ov) { try { document.exitFullscreen(); } catch (_) {} }
+  };
+  const onFsChange = () => {
+    if (document.fullscreenElement === ov) { realFs = true; return; }
+    if (realFs) { realFs = false; if (maxed) { maxed = false; layout(); } }   // left browser full screen with Esc
+  };
+  document.addEventListener('fullscreenchange', onFsChange);
+  const onWinResize = () => layout();
+  window.addEventListener('resize', onWinResize);
+  maxBtn.addEventListener('click', () => setMax(!maxed));
+
+  // move the window by its title bar
+  let drag = null;
+  top.addEventListener('pointerdown', e => {
+    if (maxed || NARROW() || (e.target.closest && e.target.closest('button'))) return;
+    if (e.button) return;
+    drag = { sx: e.clientX, sy: e.clientY, gx: g.x, gy: g.y };
+    try { top.setPointerCapture(e.pointerId); } catch (_) {}
+    e.preventDefault();
+  });
+  top.addEventListener('pointermove', e => { if (!drag) return; g.x = drag.gx + e.clientX - drag.sx; g.y = drag.gy + e.clientY - drag.sy; layout(); });
+  const endDrag = () => { if (drag) { drag = null; _qbPvGeom = Object.assign({}, g); } };
+  top.addEventListener('pointerup', endDrag);
+  top.addEventListener('pointercancel', endDrag);
+  top.addEventListener('dblclick', e => { if (e.target.closest && e.target.closest('button')) return; setMax(!maxed); });
+
+  // resize from any edge or corner
+  const EDGE = {
+    n: 'top:0;left:12px;right:12px;height:6px;cursor:ns-resize', s: 'bottom:0;left:12px;right:12px;height:6px;cursor:ns-resize',
+    e: 'right:0;top:12px;bottom:12px;width:6px;cursor:ew-resize', w: 'left:0;top:12px;bottom:12px;width:6px;cursor:ew-resize',
+    ne: 'top:0;right:0;width:14px;height:14px;cursor:nesw-resize', nw: 'top:0;left:0;width:14px;height:14px;cursor:nwse-resize',
+    se: 'bottom:0;right:0;width:20px;height:20px;cursor:nwse-resize', sw: 'bottom:0;left:0;width:14px;height:14px;cursor:nesw-resize'
+  };
+  Object.keys(EDGE).forEach(d => {
+    const h = document.createElement('div');
+    h.style.cssText = 'position:absolute;z-index:20;touch-action:none;' + EDGE[d];
+    if (d === 'se') h.style.background = 'linear-gradient(135deg,transparent 0 55%,rgba(255,255,255,.45) 55% 62%,transparent 62% 72%,rgba(255,255,255,.45) 72% 79%,transparent 79%)';
+    let rs = null;
+    h.addEventListener('pointerdown', e => { if (e.button) return; rs = { sx: e.clientX, sy: e.clientY, o: Object.assign({}, g) }; try { h.setPointerCapture(e.pointerId); } catch (_) {} e.preventDefault(); e.stopPropagation(); });
+    h.addEventListener('pointermove', e => {
+      if (!rs) return;
+      const dx = e.clientX - rs.sx, dy = e.clientY - rs.sy, o = rs.o;
+      let x = o.x, y = o.y, w = o.w, hh = o.h;
+      if (d.includes('e')) w = Math.max(MINW, o.w + dx);
+      if (d.includes('s')) hh = Math.max(MINH, o.h + dy);
+      if (d.includes('w')) { w = Math.max(MINW, o.w - dx); x = o.x + (o.w - w); }
+      if (d.includes('n')) { hh = Math.max(MINH, o.h - dy); y = o.y + (o.h - hh); }
+      g = { x, y, w, h: hh }; layout();
+    });
+    const end = () => { if (rs) { rs = null; _qbPvGeom = Object.assign({}, g); } };
+    h.addEventListener('pointerup', end); h.addEventListener('pointercancel', end);
+    handles.push(h); win.appendChild(h);
+  });
+
   ov.appendChild(win);
   document.body.appendChild(ov);
+  layout();
 
   // zoom state: scale s, picture's top-left at (tx, ty) inside the stage
   let nw = 0, nh = 0, s0 = 1, s = 1, tx = 0, ty = 0;
@@ -3717,6 +3820,7 @@ function _qbOpenLightbox(photos, startIdx, panel, grid) {
   stage.addEventListener('pointerup', endPtr);
   stage.addEventListener('pointercancel', endPtr);
 
+  const tileOf = id => (document.getElementById('qb-content') || document).querySelector(`[data-photoid="${id}"]`);
   const refreshSel = () => {
     const a = imgPhotos[idx], on = _qbPhotosSelected.has(a.id);
     selBtn.dataset.on = on ? '1' : '';
@@ -3724,11 +3828,7 @@ function _qbOpenLightbox(photos, startIdx, panel, grid) {
     selBtn.innerHTML = on ? '&#10003; In the PDF' : '&#9744; Tick for PDF';
     thumbs.forEach((t, ti) => { const d = t.querySelector('.qbp-dot'); if (d) d.style.display = _qbPhotosSelected.has(imgPhotos[ti].id) ? 'block' : 'none'; });
   };
-  selBtn.addEventListener('click', () => {
-    const a = imgPhotos[idx];
-    _qbTogglePhotoSel(a.id, grid && grid.querySelector(`[data-photoid="${a.id}"]`));
-    refreshSel();
-  });
+  selBtn.addEventListener('click', () => { const a = imgPhotos[idx]; _qbTogglePhotoSel(a.id, tileOf(a.id)); refreshSel(); });
   fullBtn.addEventListener('click', () => { window.open(img.src, '_blank', 'noopener'); });
 
   function show(i) {
@@ -3754,23 +3854,33 @@ function _qbOpenLightbox(photos, startIdx, panel, grid) {
 
   function close() {
     window.removeEventListener('keydown', onKey, true);
+    window.removeEventListener('resize', onWinResize);
+    document.removeEventListener('fullscreenchange', onFsChange);
     if (ro) ro.disconnect();
+    if (document.fullscreenElement === ov) { try { document.exitFullscreen(); } catch (_) {} }
     ov.remove();
   }
-  // capture phase on window so Esc closes only this window, not the quotation behind it
+  // capture phase on window so Esc closes only this window, not the quotation behind it.
+  // Zoom / arrow keys are ignored while you are typing in the quotation.
   function onKey(e) {
     if (!document.body.contains(ov)) { window.removeEventListener('keydown', onKey, true); return; }
     const k = e.key, c = center();
-    if (k === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); close(); }
-    else if (k === 'ArrowLeft') { e.preventDefault(); e.stopImmediatePropagation(); if (idx > 0) show(idx - 1); }
-    else if (k === 'ArrowRight') { e.preventDefault(); e.stopImmediatePropagation(); if (idx < imgPhotos.length - 1) show(idx + 1); }
-    else if (k === '+' || k === '=') { e.preventDefault(); e.stopImmediatePropagation(); zoomAt(c[0], c[1], 1.5); }
-    else if (k === '-' || k === '_') { e.preventDefault(); e.stopImmediatePropagation(); zoomAt(c[0], c[1], 1 / 1.5); }
-    else if (k === '0') { e.preventDefault(); e.stopImmediatePropagation(); fit(); }
+    const t = e.target, typing = !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+    const eat = () => { e.preventDefault(); e.stopImmediatePropagation(); };
+    if (k === 'Escape') { eat(); if (maxed) setMax(false); else close(); }
+    else if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
+    else if (k === 'ArrowLeft') { eat(); if (idx > 0) show(idx - 1); }
+    else if (k === 'ArrowRight') { eat(); if (idx < imgPhotos.length - 1) show(idx + 1); }
+    else if (k === '+' || k === '=') { eat(); zoomAt(c[0], c[1], 1.5); }
+    else if (k === '-' || k === '_') { eat(); zoomAt(c[0], c[1], 1 / 1.5); }
+    else if (k === '0') { eat(); fit(); }
   }
   window.addEventListener('keydown', onKey, true);
   closeBtn.addEventListener('click', close);
-  ov.addEventListener('mousedown', e => { if (e.target === ov) close(); });
+
+  ov._close = close;
+  ov._refreshSel = refreshSel;
+  ov._showById = id => { const i = imgPhotos.findIndex(x => x.id === id); if (i >= 0) show(i); };
 
   show(idx);
 }
