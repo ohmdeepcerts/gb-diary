@@ -868,14 +868,20 @@
   }
   .qb-photo-item:hover { border-color: var(--text3); }
   .qb-photo-item.qb-photo-selected { border-color: #2563eb; }
+  /* the round tick in the corner: always visible, bigger, and its own button (the picture itself opens the preview) */
   .qb-photo-sel-tick {
-    position: absolute; top: 4px; right: 4px; width: 20px; height: 20px;
-    border-radius: 50%; background: rgba(0,0,0,.55); color: #fff;
+    position: absolute; top: 5px; right: 5px; width: 30px; height: 30px;
+    border-radius: 50%; background: rgba(0,0,0,.45); color: transparent;
+    border: 2px solid rgba(255,255,255,.92); box-sizing: border-box;
     display: flex; align-items: center; justify-content: center;
-    font-size: 11px; opacity: 0; transition: opacity .15s; z-index: 1;
+    font-size: 16px; font-weight: 800; line-height: 1; cursor: pointer;
+    transition: background .15s, transform .12s, color .15s; z-index: 3;
   }
-  .qb-photo-item.qb-photo-selected .qb-photo-sel-tick { opacity: 1; background: #2563eb; }
-  .qb-photo-item img { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; }
+  .qb-photo-sel-tick::before { content: ''; position: absolute; inset: -6px; border-radius: 50%; }
+  .qb-photo-sel-tick:hover { background: rgba(37,99,235,.75); color: #fff; transform: scale(1.1); }
+  .qb-photo-item.qb-photo-selected .qb-photo-sel-tick { background: #2563eb; color: #fff; }
+  @media (pointer: coarse) { .qb-photo-sel-tick { width: 38px; height: 38px; font-size: 20px; } }
+  .qb-photo-item img { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; cursor: zoom-in; }
   .qb-photo-doc { padding: 14px 8px; font-size: 10px; color: var(--text2); background: var(--bg3); text-align: center; }
   .qb-photo-lbl { font-size: 9px; color: var(--text3); text-align: center; padding: 2px 4px; background: var(--bg3); }
   .qb-photo-ref-badge {
@@ -1389,7 +1395,7 @@
 
 <script async src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 <script src="quote-header.js?v=20261223e"></script>
-<script src="app.js?v=20261225a"></script>
+<script src="app.js?v=20261228a"></script>
 <script src="mobile.js?v=20261224q"></script>
 <script src="chase.js?v=20261225a"></script>
 <script src="certs-plus.js?v=20261224a"></script>

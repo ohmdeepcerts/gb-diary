@@ -3459,9 +3459,9 @@ function _qbBuildPhotosPanel() {
 
     if (a.meta?.mime?.startsWith('image/') || a.kind === 'signature') {
       wrap.innerHTML = `
-        <div class="qb-photo-sel-tick">✓</div>
+        <div class="qb-photo-sel-tick" role="button" title="Tick this photo for the PDF">✓</div>
         <div class="qb-photo-ref-badge" style="display:none"></div>
-        <img src="${esc(fullUrl)}" alt="${esc(kindLabel)}" loading="lazy">
+        <img src="${esc(fullUrl)}" alt="${esc(kindLabel)}" loading="lazy" title="Click to preview and zoom">
         <div class="qb-photo-lbl">${esc(kindLabel)}</div>`;
       wrap.querySelector('img').addEventListener('click', e => {
         e.stopPropagation();
@@ -3470,7 +3470,7 @@ function _qbBuildPhotosPanel() {
       });
     } else {
       wrap.innerHTML = `
-        <div class="qb-photo-sel-tick">✓</div>
+        <div class="qb-photo-sel-tick" role="button" title="Tick this file for the PDF">✓</div>
         <div class="qb-photo-ref-badge" style="display:none"></div>
         <div class="qb-photo-doc">📄 ${esc(a.meta?.filename || kindLabel)}</div>
         <div class="qb-photo-lbl">${esc(kindLabel)}</div>`;
@@ -3484,7 +3484,7 @@ function _qbBuildPhotosPanel() {
       if (_qbActiveDesc) e.preventDefault();
     });
 
-    wrap.addEventListener('click', () => {
+    const onSelect = () => {
       // If a description is focused → tag this photo and insert reference
       if (_qbActiveDesc) {
         _qbTagPhoto(a.id);
@@ -3494,17 +3494,11 @@ function _qbBuildPhotosPanel() {
         return;
       }
       // Otherwise toggle PDF selection
-      if (_qbPhotosSelected.has(a.id)) {
-        _qbPhotosSelected.delete(a.id);
-        wrap.classList.remove('qb-photo-selected');
-      } else {
-        _qbPhotosSelected.add(a.id);
-        wrap.classList.add('qb-photo-selected');
-      }
-      const cnt = _qbPhotosSelected.size;
-      const el = document.getElementById('qb-sel-count');
-      if (el) el.textContent = `${cnt} photo${cnt !== 1 ? 's' : ''} selected for PDF`;
-    });
+      _qbTogglePhotoSel(a.id, wrap);
+    };
+    wrap.addEventListener('click', onSelect);
+    // the round tick in the corner is the big, obvious "tick for PDF" button
+    wrap.querySelector('.qb-photo-sel-tick')?.addEventListener('click', e => { e.stopPropagation(); onSelect(); });
     grid.appendChild(wrap);
   });
   panel.appendChild(grid);
@@ -3538,99 +3532,247 @@ function _qbBuildPhotosPanel() {
   return panel;
 }
 
+// Tick / untick one photo for the PDF and refresh the "N selected" line. Returns true when it is now ticked.
+function _qbTogglePhotoSel(id, wrap) {
+  if (_qbPhotosSelected.has(id)) { _qbPhotosSelected.delete(id); if (wrap) wrap.classList.remove('qb-photo-selected'); }
+  else { _qbPhotosSelected.add(id); if (wrap) wrap.classList.add('qb-photo-selected'); }
+  const cnt = _qbPhotosSelected.size;
+  const el = document.getElementById('qb-sel-count');
+  if (el) el.textContent = `${cnt} photo${cnt !== 1 ? 's' : ''} selected for PDF`;
+  return _qbPhotosSelected.has(id);
+}
+
+// Quick-look window for a quotation photo: floats above the quotation, zoom with the wheel, + / - buttons or a
+// two-finger pinch, drag to move around, double-click (or double-tap) to jump in and out, arrows for next / back.
 function _qbOpenLightbox(photos, startIdx, panel, grid) {
   const imgPhotos = photos.filter(a => a.meta?.mime?.startsWith('image/') || a.kind === 'signature');
   if (!imgPhotos.length) return;
   let idx = imgPhotos.findIndex(a => a === photos[startIdx]);
   if (idx < 0) idx = 0;
+  document.getElementById('qb-photo-preview')?.remove();
 
-  const lb = document.createElement('div');
-  lb.className = 'qb-lb';
-  lb.style.cssText = 'display:flex;flex-direction:column;flex:1;min-height:0;gap:5px';
-
-  // Large photo area
-  const mainArea = document.createElement('div');
-  mainArea.style.cssText = 'position:relative;flex:1;min-height:0;background:#111;border-radius:7px;overflow:hidden;display:flex;align-items:center;justify-content:center';
-
-  const mainImg = document.createElement('img');
-  mainImg.style.cssText = 'max-width:100%;max-height:100%;object-fit:contain;display:block;user-select:none';
-  mainArea.appendChild(mainImg);
-
-  const mkOvBtn = (html, css) => {
+  const touch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+  const BS = touch ? 46 : 36;                       // button size
+  const labelOf = a => ({ photo_before:'Before', photo_after:'After', signature:'Signature' }[a.kind] || a.kind || '');
+  const BTN = `border:none;background:rgba(255,255,255,.13);color:#fff;cursor:pointer;border-radius:8px;height:${BS}px;min-width:${BS}px;padding:0 10px;font-size:${touch ? 22 : 19}px;line-height:1;display:inline-flex;align-items:center;justify-content:center;font-family:inherit;flex-shrink:0;`;
+  const mk = (html, title, extra) => {
     const b = document.createElement('button');
-    b.innerHTML = html;
-    b.style.cssText = `position:absolute;border:none;background:rgba(0,0,0,.62);color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;border-radius:50%;transition:background .12s;${css}`;
-    b.onmouseenter = () => b.style.background = 'rgba(0,0,0,.88)';
-    b.onmouseleave = () => b.style.background = 'rgba(0,0,0,.62)';
-    mainArea.appendChild(b);
+    b.type = 'button'; b.innerHTML = html; b.title = title || ''; b.setAttribute('aria-label', title || '');
+    b.style.cssText = BTN + (extra || '');
+    b.onmouseenter = () => { b.style.background = 'rgba(255,255,255,.26)'; };
+    b.onmouseleave = () => { b.style.background = b.dataset.on ? '#2563eb' : 'rgba(255,255,255,.13)'; };
     return b;
   };
-  const prevBtn  = mkOvBtn('&#8249;', 'left:7px;top:50%;transform:translateY(-50%);width:34px;height:34px;font-size:22px');
-  const nextBtn  = mkOvBtn('&#8250;', 'right:7px;top:50%;transform:translateY(-50%);width:34px;height:34px;font-size:22px');
-  const closeBtn = mkOvBtn('&#10005;', 'top:7px;right:7px;width:26px;height:26px;font-size:12px;border-radius:50%');
-  const zoomBtn  = mkOvBtn('&#128269;', 'top:7px;left:7px;width:26px;height:26px;font-size:13px;border-radius:50%');
-  zoomBtn.title = 'Open full size';
-  zoomBtn.addEventListener('click', () => window.open(mainImg.src, '_blank'));
 
-  const infoBar = document.createElement('div');
-  infoBar.style.cssText = 'position:absolute;bottom:0;left:0;right:0;padding:5px 10px;background:rgba(0,0,0,.55);color:#fff;font-size:11px;text-align:center;pointer-events:none';
-  mainArea.appendChild(infoBar);
+  const ov = document.createElement('div');
+  ov.id = 'qb-photo-preview';
+  ov.style.cssText = 'position:fixed;inset:0;z-index:5000;background:rgba(0,0,0,.72);display:flex;align-items:center;justify-content:center;padding:2vh 2vw;box-sizing:border-box';
+  const win = document.createElement('div');
+  win.style.cssText = 'background:#16181d;color:#fff;border-radius:12px;box-shadow:0 24px 80px rgba(0,0,0,.7);width:min(1100px,96vw);height:min(88vh,920px);display:flex;flex-direction:column;overflow:hidden;font-size:13px';
 
-  // Thumbnail strip
-  const thumbStrip = document.createElement('div');
-  thumbStrip.style.cssText = 'display:flex;gap:4px;overflow-x:auto;flex-shrink:0;padding-bottom:3px;scrollbar-width:thin';
+  // top bar: what it is, tick-for-PDF, open full size, close
+  const top = document.createElement('div');
+  top.style.cssText = 'display:flex;align-items:center;gap:8px;padding:8px 10px;flex-shrink:0;border-bottom:1px solid rgba(255,255,255,.1)';
+  const title = document.createElement('div');
+  title.style.cssText = 'flex:1;min-width:0;font-weight:700;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+  const selBtn = mk('', 'Tick this photo for the PDF', 'font-size:14px;font-weight:700;gap:6px;padding:0 14px');
+  const fullBtn = mk('&#8599;', 'Open the full-size photo in a new tab');
+  const closeBtn = mk('&#10005;', 'Close (Esc)');
+  top.append(title, selBtn, fullBtn, closeBtn);
 
-  imgPhotos.forEach((a, i) => {
-    const kindLabel = { photo_before:'Before', photo_after:'After', signature:'Signature' }[a.kind] || a.kind || '';
+  // the picture area
+  const stage = document.createElement('div');
+  stage.style.cssText = 'position:relative;flex:1;min-height:0;background:#000;overflow:hidden;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none';
+  const img = document.createElement('img');
+  img.draggable = false;
+  img.style.cssText = 'position:absolute;left:0;top:0;max-width:none;max-height:none;transform-origin:0 0;user-select:none;-webkit-user-drag:none;visibility:hidden';
+  const note = document.createElement('div');
+  note.style.cssText = 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#cbd5e1;font-size:14px;pointer-events:none';
+  stage.append(img, note);
+  const mkSide = (html, title, css) => {
+    const b = mk(html, title, `position:absolute;top:50%;transform:translateY(-50%);width:${BS + 6}px;height:${BS + 6}px;border-radius:50%;background:rgba(0,0,0,.6);font-size:${touch ? 30 : 26}px;${css}`);
+    b.style.background = 'rgba(24,27,34,.92)'; b.style.border = '1px solid rgba(255,255,255,.35)';
+    b.onmouseleave = () => { b.style.background = 'rgba(24,27,34,.92)'; };
+    stage.appendChild(b);
+    return b;
+  };
+  const prevBtn = mkSide('&#8249;', 'Previous photo (left arrow)', 'left:8px');
+  const nextBtn = mkSide('&#8250;', 'Next photo (right arrow)', 'right:8px');
+
+  // thumbnails
+  const strip = document.createElement('div');
+  strip.style.cssText = 'display:flex;gap:5px;overflow-x:auto;flex-shrink:0;padding:6px 10px;scrollbar-width:thin;border-top:1px solid rgba(255,255,255,.1)';
+  const thumbs = imgPhotos.map((a, i) => {
     const t = document.createElement('div');
-    t.className = 'qb-lb-thumb';
-    t.style.cssText = 'flex-shrink:0;width:54px;height:54px;border-radius:5px;overflow:hidden;cursor:pointer;border:2px solid transparent;box-sizing:border-box;transition:border-color .12s,opacity .12s;opacity:.55';
-    t.innerHTML = `<img src="${esc(BASE + a.url)}" alt="${esc(kindLabel)}" style="width:100%;height:100%;object-fit:cover;display:block" loading="lazy">`;
-    t.addEventListener('click', () => loadPhoto(i));
-    thumbStrip.appendChild(t);
+    t.style.cssText = 'position:relative;flex-shrink:0;width:54px;height:54px;border-radius:6px;overflow:hidden;cursor:pointer;border:2px solid transparent;box-sizing:border-box;transition:border-color .12s,opacity .12s;opacity:.55';
+    t.innerHTML = `<img src="${esc(BASE + a.url)}" alt="${esc(labelOf(a))}" style="width:100%;height:100%;object-fit:cover;display:block" loading="lazy" draggable="false"><span class="qbp-dot" style="display:none;position:absolute;top:2px;right:2px;width:14px;height:14px;border-radius:50%;background:#2563eb;color:#fff;font-size:10px;line-height:14px;text-align:center;font-weight:800">&#10003;</span>`;
+    t.addEventListener('click', () => show(i));
+    strip.appendChild(t);
+    return t;
   });
 
-  const loadPhoto = (i) => {
+  // bottom tools: zoom out, level, zoom in, fit
+  const tools = document.createElement('div');
+  tools.style.cssText = 'display:flex;align-items:center;justify-content:center;gap:8px;padding:8px 10px;flex-shrink:0;border-top:1px solid rgba(255,255,255,.1)';
+  const outBtn = mk('&#8722;', 'Zoom out (-)');
+  const pct = document.createElement('div');
+  pct.style.cssText = 'min-width:56px;text-align:center;font-weight:700;font-variant-numeric:tabular-nums';
+  const inBtn = mk('+', 'Zoom in (+)');
+  const fitBtn = mk('Fit', 'Show the whole photo (0)', 'font-size:14px;font-weight:700;padding:0 16px');
+  const hint = document.createElement('div');
+  hint.style.cssText = 'margin-left:10px;color:#94a3b8;font-size:11px;' + (touch ? 'display:none' : '');
+  hint.textContent = 'Scroll to zoom, drag to move, double-click to zoom in';
+  tools.append(outBtn, pct, inBtn, fitBtn, hint);
+
+  win.append(top, stage, strip, tools);
+  ov.appendChild(win);
+  document.body.appendChild(ov);
+
+  // zoom state: scale s, picture's top-left at (tx, ty) inside the stage
+  let nw = 0, nh = 0, s0 = 1, s = 1, tx = 0, ty = 0;
+  const MAXZ = 8;
+  const clampPan = () => {
+    const sw = stage.clientWidth, sh = stage.clientHeight, w = nw * s, h = nh * s;
+    tx = w <= sw ? (sw - w) / 2 : Math.min(0, Math.max(sw - w, tx));
+    ty = h <= sh ? (sh - h) / 2 : Math.min(0, Math.max(sh - h, ty));
+  };
+  const apply = () => {
+    clampPan();
+    img.style.transform = `translate(${tx}px,${ty}px) scale(${s})`;
+    pct.textContent = s0 ? Math.round(s / s0 * 100) + '%' : '';
+    outBtn.style.opacity = s <= s0 * 1.001 ? '.4' : '1';
+    inBtn.style.opacity = s >= s0 * MAXZ * .999 ? '.4' : '1';
+    stage.style.cursor = s > s0 * 1.001 ? 'grab' : 'zoom-in';
+  };
+  const fit = () => {
+    if (!nw) return;
+    const sw = stage.clientWidth, sh = stage.clientHeight;
+    s0 = Math.min(sw / nw, sh / nh);
+    s = s0; tx = (sw - nw * s) / 2; ty = (sh - nh * s) / 2;
+    apply();
+  };
+  const zoomAt = (cx, cy, factor) => {
+    const ns = Math.min(s0 * MAXZ, Math.max(s0, s * factor));
+    if (ns === s) return;
+    tx = cx - (cx - tx) * (ns / s);
+    ty = cy - (cy - ty) * (ns / s);
+    s = ns; apply();
+  };
+  const center = () => { const r = stage.getBoundingClientRect(); return [r.width / 2, r.height / 2]; };
+  const local = e => { const r = stage.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  const toggleZoom = (cx, cy) => { if (s > s0 * 1.05) fit(); else zoomAt(cx, cy, 2.5); };
+
+  inBtn.addEventListener('click', () => { const c = center(); zoomAt(c[0], c[1], 1.5); });
+  outBtn.addEventListener('click', () => { const c = center(); zoomAt(c[0], c[1], 1 / 1.5); });
+  fitBtn.addEventListener('click', fit);
+  stage.addEventListener('wheel', e => {
+    e.preventDefault();
+    const c = local(e);
+    zoomAt(c[0], c[1], Math.exp(-Math.max(-120, Math.min(120, e.deltaY)) * (e.ctrlKey ? 0.012 : 0.003)));   // ctrlKey = trackpad pinch
+  }, { passive: false });
+
+  // mouse drag / one-finger drag to move, two fingers to pinch, quick double tap or double click to jump
+  const ptrs = new Map();
+  let pinch0 = 0, moved = 0, lastTap = { t: 0, x: 0, y: 0 };
+  stage.addEventListener('pointerdown', e => {
+    if (e.target.closest && e.target.closest('button')) return;
+    try { stage.setPointerCapture(e.pointerId); } catch (_) { /* a pointer the browser will not capture: pan and pinch still work */ }
+    ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    moved = 0;
+    if (ptrs.size === 2) { const [p, q] = [...ptrs.values()]; pinch0 = Math.hypot(p.x - q.x, p.y - q.y); }
+    if (s > s0 * 1.001) stage.style.cursor = 'grabbing';
+  });
+  stage.addEventListener('pointermove', e => {
+    const p = ptrs.get(e.pointerId);
+    if (!p) return;
+    if (ptrs.size === 1) {
+      const dx = e.clientX - p.x, dy = e.clientY - p.y;
+      moved += Math.abs(dx) + Math.abs(dy);
+      p.x = e.clientX; p.y = e.clientY;
+      tx += dx; ty += dy; apply();
+    } else if (ptrs.size === 2) {
+      const before = [...ptrs.values()].map(v => ({ x: v.x, y: v.y }));
+      p.x = e.clientX; p.y = e.clientY;
+      const [a, b] = [...ptrs.values()];
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      const r = stage.getBoundingClientRect();
+      const mx = (a.x + b.x) / 2 - r.left, my = (a.y + b.y) / 2 - r.top;
+      const pmx = (before[0].x + before[1].x) / 2 - r.left, pmy = (before[0].y + before[1].y) / 2 - r.top;
+      tx += mx - pmx; ty += my - pmy;
+      if (pinch0 > 0 && d > 0) zoomAt(mx, my, d / pinch0);
+      pinch0 = d; moved += 20; apply();
+    }
+  });
+  const endPtr = e => {
+    const had = ptrs.delete(e.pointerId);
+    if (!had) return;
+    stage.style.cursor = s > s0 * 1.001 ? 'grab' : 'zoom-in';
+    if (ptrs.size === 0 && moved < 8 && e.type === 'pointerup') {
+      const now = Date.now(), c = local(e);
+      if (now - lastTap.t < 340 && Math.hypot(c[0] - lastTap.x, c[1] - lastTap.y) < 40) { toggleZoom(c[0], c[1]); lastTap.t = 0; }
+      else lastTap = { t: now, x: c[0], y: c[1] };
+    }
+    if (ptrs.size < 2) pinch0 = 0;
+  };
+  stage.addEventListener('pointerup', endPtr);
+  stage.addEventListener('pointercancel', endPtr);
+
+  const refreshSel = () => {
+    const a = imgPhotos[idx], on = _qbPhotosSelected.has(a.id);
+    selBtn.dataset.on = on ? '1' : '';
+    selBtn.style.background = on ? '#2563eb' : 'rgba(255,255,255,.13)';
+    selBtn.innerHTML = on ? '&#10003; In the PDF' : '&#9744; Tick for PDF';
+    thumbs.forEach((t, ti) => { const d = t.querySelector('.qbp-dot'); if (d) d.style.display = _qbPhotosSelected.has(imgPhotos[ti].id) ? 'block' : 'none'; });
+  };
+  selBtn.addEventListener('click', () => {
+    const a = imgPhotos[idx];
+    _qbTogglePhotoSel(a.id, grid && grid.querySelector(`[data-photoid="${a.id}"]`));
+    refreshSel();
+  });
+  fullBtn.addEventListener('click', () => { window.open(img.src, '_blank', 'noopener'); });
+
+  function show(i) {
     idx = i;
     const a = imgPhotos[i];
-    const kindLabel = { photo_before:'Before', photo_after:'After', signature:'Signature' }[a.kind] || a.kind || '';
-    mainImg.src = BASE + a.url;
-    infoBar.textContent = `${kindLabel}  ·  ${i + 1} / ${imgPhotos.length}`;
+    title.textContent = `${labelOf(a)}  ·  ${i + 1} of ${imgPhotos.length}`;
     prevBtn.style.display = i > 0 ? '' : 'none';
     nextBtn.style.display = i < imgPhotos.length - 1 ? '' : 'none';
-    thumbStrip.querySelectorAll('.qb-lb-thumb').forEach((t, ti) => {
-      t.style.borderColor = ti === i ? '#E1251B' : 'transparent';
-      t.style.opacity     = ti === i ? '1' : '.55';
-    });
-    const activeThumb = thumbStrip.children[i];
-    if (activeThumb) activeThumb.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
-  };
+    thumbs.forEach((t, ti) => { t.style.borderColor = ti === i ? '#E1251B' : 'transparent'; t.style.opacity = ti === i ? '1' : '.55'; });
+    thumbs[i].scrollIntoView({ block: 'nearest', inline: 'center' });
+    img.style.visibility = 'hidden'; note.textContent = 'Loading photo…';
+    nw = 0; nh = 0;
+    img.onload = () => { nw = img.naturalWidth; nh = img.naturalHeight; img.style.width = nw + 'px'; img.style.height = nh + 'px'; img.style.visibility = 'visible'; note.textContent = ''; fit(); };
+    img.onerror = () => { note.textContent = 'This photo could not be loaded.'; };
+    img.src = BASE + a.url;
+    refreshSel();
+  }
+  prevBtn.addEventListener('click', () => { if (idx > 0) show(idx - 1); });
+  nextBtn.addEventListener('click', () => { if (idx < imgPhotos.length - 1) show(idx + 1); });
 
-  prevBtn.addEventListener('click', () => { if (idx > 0) loadPhoto(idx - 1); });
-  nextBtn.addEventListener('click', () => { if (idx < imgPhotos.length - 1) loadPhoto(idx + 1); });
+  const ro = window.ResizeObserver ? new ResizeObserver(() => { if (!nw) return; if (s <= s0 * 1.001) fit(); else { const k = s / s0; s0 = Math.min(stage.clientWidth / nw, stage.clientHeight / nh); s = s0 * k; apply(); } }) : null;
+  if (ro) ro.observe(stage);
 
-  const closeGallery = () => {
-    if (lb.parentNode) lb.parentNode.removeChild(lb);
-    grid.style.display = '';
-    document.removeEventListener('keydown', onKey);
-  };
-  closeBtn.addEventListener('click', closeGallery);
+  function close() {
+    window.removeEventListener('keydown', onKey, true);
+    if (ro) ro.disconnect();
+    ov.remove();
+  }
+  // capture phase on window so Esc closes only this window, not the quotation behind it
+  function onKey(e) {
+    if (!document.body.contains(ov)) { window.removeEventListener('keydown', onKey, true); return; }
+    const k = e.key, c = center();
+    if (k === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); close(); }
+    else if (k === 'ArrowLeft') { e.preventDefault(); e.stopImmediatePropagation(); if (idx > 0) show(idx - 1); }
+    else if (k === 'ArrowRight') { e.preventDefault(); e.stopImmediatePropagation(); if (idx < imgPhotos.length - 1) show(idx + 1); }
+    else if (k === '+' || k === '=') { e.preventDefault(); e.stopImmediatePropagation(); zoomAt(c[0], c[1], 1.5); }
+    else if (k === '-' || k === '_') { e.preventDefault(); e.stopImmediatePropagation(); zoomAt(c[0], c[1], 1 / 1.5); }
+    else if (k === '0') { e.preventDefault(); e.stopImmediatePropagation(); fit(); }
+  }
+  window.addEventListener('keydown', onKey, true);
+  closeBtn.addEventListener('click', close);
+  ov.addEventListener('mousedown', e => { if (e.target === ov) close(); });
 
-  const onKey = e => {
-    if (!document.body.contains(lb)) { document.removeEventListener('keydown', onKey); return; }
-    if (e.key === 'ArrowLeft')  { e.preventDefault(); if (idx > 0) loadPhoto(idx - 1); }
-    if (e.key === 'ArrowRight') { e.preventDefault(); if (idx < imgPhotos.length - 1) loadPhoto(idx + 1); }
-    if (e.key === 'Escape')     { e.preventDefault(); closeGallery(); }
-  };
-  document.addEventListener('keydown', onKey);
-
-  lb.appendChild(mainArea);
-  lb.appendChild(thumbStrip);
-
-  grid.style.display = 'none';
-  grid.parentNode.insertBefore(lb, grid.nextSibling);
-
-  loadPhoto(idx);
+  show(idx);
 }
 
 function _qbBuildEditorPanel() {
