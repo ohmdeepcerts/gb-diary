@@ -845,6 +845,12 @@ async function onSheetClick(e) {
   }
   if (act === 'mail') {
     if (!c.email || !items.length) return;
+    // With the mail service connected the email is sent from the company address by GB Diary itself (Brevo) and kept as a conversation.
+    if (window.gbMail && window.gbMail.ready()) {
+      const r = await window.gbMail.compose({ title: 'Email ' + (c.name || 'client'), to: c.email, name: c.name, subject: mailSubject(items, o.step), text: mailBody(o.text), kind: 'chase', refs: items.map(i => i.no) });
+      if (r && r.sent) return done('email', {}, 'Email sent from the company address - the chase is noted in the portal.');
+      if (!(r && r.mailApp)) return;   // closed without sending: nothing is noted
+    }
     const href = 'mailto:' + encodeURIComponent(c.email).replace('%40', '@') + '?subject=' + encodeURIComponent(mailSubject(items, o.step)) + '&body=' + encodeURIComponent(mailBody(o.text));
     if (href.length > 1900) toast('The message is long - if your mail app shows it cut off, use Copy message.');
     openLink(href, false);

@@ -8084,6 +8084,8 @@ async function _loadInvoices(resetPage = false) {
   // Fetch line-item descriptions and live contact data in background (non-blocking)
   _loadInvDescriptions(_invItems);
   _loadInvContacts(_invItems);
+  _invSrv = { q: '', ids: new Set() };   // a fresh list: ask the portal again for the search text that is typed
+  if (_invQuery) _invAskPortal(_invQuery);
 }
 
 function _loadInvDescriptions(items) {
@@ -8166,8 +8168,7 @@ function _invQueryParts(q) {
   return { words: q.split(/\s+/).filter(Boolean), flat: q.replace(/\s+/g, '') };
 }
 let _invQP = { q: '', p: _invQueryParts('') };
-function _invMatchesQuery(inv, q) {
-  q = q === undefined ? _invQuery : q;
+function _invMatchesLocally(inv, q) {
   if (!q) return true;
   if (_invQP.q !== q) _invQP = { q, p: _invQueryParts(q) };
   const { words, flat } = _invQP.p;
@@ -8177,6 +8178,36 @@ function _invMatchesQuery(inv, q) {
   if (d && d.desc) h += ' \n ' + String(d.desc).toLowerCase();
   const hs = h.replace(/\s+/g, '');
   return words.every(w => h.includes(w) || hs.includes(w)) || hs.includes(flat);
+}
+function _invMatchesQuery(inv, q) {
+  q = q === undefined ? _invQuery : q;
+  if (!q) return true;
+  return _invMatchesLocally(inv, q) || (_invSrv.q === q && _invSrv.ids.has(inv.id));
+}
+// The portal's own search also looks at a few things the invoice rows do not carry (a client's company name, for one). So once typing
+// pauses the portal is asked as well, and anything it finds is added to what the instant search found. Its answer is cut at 1,000, which
+// is harmless here: it only ADDS to the full list that is already loaded.
+let _invSrv = { q: '', ids: new Set() }, _invSrvTimer = 0, _invSrvSeq = 0;
+function _invAskPortal(q) {
+  clearTimeout(_invSrvTimer);
+  q = String(q || '').trim();
+  const mySeq = ++_invSrvSeq;
+  if (q.length < 3) { if (_invSrv.q) _invSrv = { q: '', ids: new Set() }; return; }
+  if (_invSrv.q === q) return;
+  if (_invAllItems.reduce((n, i) => n + (_invMatchesLocally(i, q) ? 1 : 0), 0) > 150) return;   // a broad word already shows a long list: nothing to add
+  _invSrvTimer = setTimeout(async () => {
+    const prog = { loaded: 0, expected: 0, failed: false, limit: false, cut: false, tick() {} };
+    let list = [];
+    try { list = await _invEachType(t => _invFetchList({ view: 'all', query: q, ...t }, prog)); } catch (e) { return; }
+    if (mySeq !== _invSrvSeq || q !== _invQuery || (prog.failed && !list.length)) return;   // typing went on, or the portal did not answer: keep what we have
+    const ids = new Set(list.filter(Boolean).map(i => i.id));
+    const adds = _invAllItems.some(i => ids.has(i.id) && !_invMatchesLocally(i, q));
+    _invSrv = { q, ids };
+    if (adds && !_invLoading && document.getElementById('inv-search')) {
+      _renderInvoicePage({ live: true });
+      _loadInvDescriptions(_invItems); _loadInvContacts(_invItems);
+    }
+  }, 400);
 }
 
 function _invMakeFilter(skipQuery) {
@@ -8388,7 +8419,7 @@ function _buildInvTopHTML() {
     ${chaseFilterHTML}
     ${ownerFilterHTML}
     <div class="inv-filter-bar">
-      <input type="search" id="inv-search" placeholder="Search invoice, client, address, phone…" value="${esc(_invQuery)}" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Search the invoices">
+      <input type="search" id="inv-search" placeholder="Search invoice, client, phone, email…" value="${esc(_invQuery)}" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Search the invoices">
       ${ctBox}
       <select id="inv-sort">${sortSel}</select>
       <button id="inv-csv-btn" style="padding:5px 10px;border-radius:6px;border:1px solid var(--border);background:var(--surface);color:var(--text);font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap">⬇ CSV</button>
@@ -8711,6 +8742,7 @@ function _wireInvControls(bodyOnly) {
       if (_invLoading) return;   // the list is still loading: the finished list is drawn with this search already applied
       _renderInvoicePage({ live: true });
       _loadInvDescriptions(_invItems); _loadInvContacts(_invItems);
+      _invAskPortal(q);
     };
     searchEl.addEventListener('input', () => { clearTimeout(_invSrchTimer); _invSrchTimer = setTimeout(apply, 150); });
     searchEl.addEventListener('search', () => { clearTimeout(_invSrchTimer); apply(); });   // the x in a search box (and Enter in some browsers)

@@ -6,7 +6,7 @@
  *
  * Nothing is ever sent by this page by itself: WhatsApp and the mail app open with the message typed in and a person presses Send.
  * The only things written to the portal are the ones the old page already wrote (issue, email, release, PDF upload), each behind a
- * confirmation. Reminder marks, hidden items and saved views are kept on this device only.
+ * confirmation. Hidden items and saved views are kept on this device only; reminder marks are written as a note on the job, so every device shows them.
  *
  * It builds on the old page instead of replacing it: the old filters, tabs, table, detail pop-up, Release all and Upload PDF stay, and
  * this file wraps a few of their functions. index.html loads it last.
@@ -81,10 +81,61 @@ const savePrefs = () => { jset(PK, P); jset(XK, X); jset(SK, { tab: _certsTab, t
 const S = { lim: 60, sig: '', loadedAt: 0, relOK: false, busy: false, relFail: new Set(), lastTab: '' };
 const groupMode = () => P.group[_certsTab] || (_certsTab === 'expiring' ? 'client' : 'none');
 
-/* ---------- reminders, hidden items (this device only) ---------- */
+/* ---------- reminders (shared through job notes) and hidden items (this device only) ---------- */
 const reminded = () => jget(RK, {});
 const markReminded = (ids, how) => { const r = reminded(), t = Date.now(); ids.forEach(id => { r[id] = { t, how }; }); Object.keys(r).forEach(k => { if (t - r[k].t > 400 * DAY) delete r[k]; }); jset(RK, r); };
 const remOf = id => reminded()[id] || null;
+
+/* ---------- reminders shared with every device ----------
+   A reminder writes ONE note on each job involved, the same way the Chase desk does ("Certificate reminder - CERT-NO TYPE exp 12/03/2027; ... - via WhatsApp - who - when").
+   The note is kept on this device until the portal has it. Every device then reads those notes back, so "Reminded 2 days ago by WhatsApp" shows everywhere. */
+const NQ = 'gb_certs_noteq', NSYNC = 'gb_certs_notesync';
+const nowStr = () => new Date().toLocaleString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+const whoAmI = () => { try { return (typeof user !== 'undefined' && user && (user.name || user.email)) || 'Staff'; } catch { return 'Staff'; } };
+const dmyOf = iso => { const t = parseISO(iso); return isNaN(t) ? '' : new Date(t).toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' }); };
+function queueReminderNotes(certs, how) {
+  const byJob = new Map();
+  certs.forEach(c => { const jid = c.job_id || (c.job && c.job.id); if (!jid || !c.cert_no) return; if (!byJob.has(jid)) byJob.set(jid, []); byJob.get(jid).push(c); });
+  if (!byJob.size) return 0;
+  const q = jget(NQ, []), who = whoAmI(), when = nowStr(), via = how === 'email' ? 'email' : how === 'WhatsApp' ? 'WhatsApp' : how === 'called' ? 'phone' : 'another way';
+  byJob.forEach((list, jid) => {
+    const items = list.map(c => c.cert_no + ' ' + tShort(c.cert_type_id, c.cert_type_name) + (c.expiry_date && !c.no_expiry ? ' exp ' + dmyOf(c.expiry_date) : '')).join('; ');
+    q.push({ k: jid + '|' + Date.now() + '|' + Math.random().toString(36).slice(2, 6), jobId: jid, text: '\ud83d\udcdc Certificate reminder \u2014 ' + items + ' \u2014 via ' + via + ' \u2014 ' + who + ' \u2014 ' + when, tries: 0 });
+  });
+  jset(NQ, q); flushReminderNotes(); return byJob.size;
+}
+let nFlushing = false;
+async function flushReminderNotes() {
+  if (nFlushing) return; nFlushing = true;
+  try {
+    for (const n of jget(NQ, [])) {
+      try { await trpcMutate('jobs.addNote', { id: n.jobId, text: n.text }); jset(NQ, jget(NQ, []).filter(x => x.k !== n.k)); }
+      catch (e) { if (/HTTP 401/.test(String(e && e.message))) break; n.tries = (n.tries || 0) + 1; jset(NQ, jget(NQ, []).map(x => x.k === n.k ? n : x).filter(x => x.tries < 6)); }
+    }
+  } finally { nFlushing = false; }
+}
+let nSyncing = false, nLast = 0;
+async function syncReminded() {
+  if (nSyncing || Date.now() - nLast < 90000 || !_certsData || !_certsData.length) return;
+  nSyncing = true; nLast = Date.now();
+  try {
+    const since = jget(NSYNC, ''), from = new Date(since ? Date.parse(since) - 86400000 : Date.now() - 60 * DAY).toISOString().slice(0, 10);
+    const byNo = new Map(); _certsData.forEach(c => { if (c.cert_no) byNo.set(String(c.cert_no).toLowerCase(), c.id); });
+    const r0 = reminded(); let changed = false;
+    for (let page = 1; page <= 8; page++) {
+      const r = await trpcQuery('audit.list', { action: 'job.add_note', from, pageSize: 200, page });
+      ((r && r.rows) || []).forEach(row => {
+        const tx = String((row.after && row.after.text) || ''), m = /Certificate reminder\s*\u2014\s*(.+?)\s*\u2014\s*via\s+(.+?)\s*\u2014/.exec(tx); if (!m) return;
+        const t = Date.parse(row.createdAt), v = m[2].trim(), how = /^phone$/i.test(v) ? 'phone' : /another way/i.test(v) ? 'other' : v;
+        m[1].split(/;\s*/).forEach(p => { const k = /^(\S+)/.exec(p), id = k && byNo.get(k[1].toLowerCase()); if (id && t && (!r0[id] || r0[id].t < t)) { r0[id] = { t, how, by: row.actorLabel || '' }; changed = true; } });
+      });
+      if (!r || !r.hasMore) break;
+    }
+    if (changed) { jset(RK, r0); if (typeof view !== 'undefined' && view === 'certs') renderSoon(); }
+    jset(NSYNC, new Date().toISOString());
+  } catch (e) { nLast = Date.now() + 10 * 60000; /* try again in a while */ }
+  finally { nSyncing = false; }
+}
 const hiddenSet = () => jget(HK, {});
 const isHidden = id => !!hiddenSet()[id];
 
@@ -265,7 +316,7 @@ function installLoaders() {
       const all = await fetchAllCerts();                           // throws when the paging moved while loading: then the old careful loader runs
       _certsData = all; S.loadedAt = Date.now(); S.relFail.clear();
       if (stxt) stxt.textContent = all.length + ' certificates loaded';
-      _updateCertTabCounts(); _renderCerts(); _arAutoRelease(all);
+      _updateCertTabCounts(); _renderCerts(); _arAutoRelease(all); syncReminded(); flushReminderNotes();
       loadRelease(all.filter(c => c.status === 'issued').map(c => c.id));
     } catch (e) {
       try { await O._loadCerts(true); S.loadedAt = Date.now(); loadRelease(data().filter(c => c.status === 'issued').map(c => c.id)); } catch (e2) { /* the old loader shows its own error */ }
@@ -1036,7 +1087,7 @@ function paintRemind() {
     '<button type="button" class="cp-b" data-s="called">I phoned them</button>' +
     '<button type="button" class="cp-b" data-s="other">Done another way</button>' +
     (nextClientId(s.cid, s.done) ? '<button type="button" class="cp-b pri" data-s="next">Next client \u2192</button>' : '') + '</div>' +
-    '<div class="cp-info">WhatsApp and your mail app open with these words ready. Nothing is sent until you press Send there. This page cannot tell whether you did, so it marks the reminder as soon as you tap, on this device only.</div></div>');
+    '<div class="cp-info">WhatsApp and your mail app open with these words ready. Nothing is sent until you press Send there. This page cannot tell whether you did, so it marks the reminder as soon as you tap, and writes a short note on the job so every device shows it.</div></div>');
 }
 function doRemind(how) {
   const s = RS.open; if (!s || s.type !== 'remind') return;
@@ -1044,11 +1095,24 @@ function doRemind(how) {
   const ct = contactOfId(s.cid), msg = ($('#cp-msg') || {}).value || remindMsg();
   signSet(($('#cp-sign') || {}).value || signGet());
   if (how === 'WhatsApp') { const ph = ukPhone(ct.phone); if (!ph) return; openLink('https://wa.me/' + ph + '?text=' + encodeURIComponent(msg), true); }
+  else if (how === 'email' && ct.email && window.gbMail && window.gbMail.ready()) {
+    // sent from the company address by GB Diary itself (Brevo); the reminder is marked only once it has really gone
+    const certsPicked = ids.map(certById).filter(Boolean);
+    window.gbMail.compose({ title: 'Email ' + (ct.name || 'client'), to: ct.email, name: ct.name, subject: 'Certificate renewal - GB Electrical', text: msg, kind: 'certificate', refs: certsPicked.map(c => c.cert_no).filter(Boolean) }).then(r => {
+      if (r && r.sent) finishRemind(ids, 'email', how);
+      else if (r && r.mailApp) { openLink('mailto:' + encodeURIComponent(ct.email).replace(/%40/g, '@') + '?subject=' + encodeURIComponent('Certificate renewal - GB Electrical') + '&body=' + encodeURIComponent(msg)); finishRemind(ids, 'email', how); }
+    });
+    return;
+  }
   else if (how === 'email') { if (!ct.email) return; openLink('mailto:' + encodeURIComponent(ct.email).replace(/%40/g, '@') + '?subject=' + encodeURIComponent('Certificate renewal - GB Electrical') + '&body=' + encodeURIComponent(msg)); }
   else if (how === 'copy') { copyText(msg); toast('Words copied'); return; }
-  markReminded(ids, how === 'email' ? 'email' : how === 'WhatsApp' ? 'WhatsApp' : how === 'called' ? 'phone' : 'other');
-  toast('Marked as reminded (' + (how === 'called' ? 'phone' : how === 'other' ? 'another way' : how) + ') on this device');
-  renderSoon(); paintRemind();
+  finishRemind(ids, how === 'email' ? 'email' : how === 'WhatsApp' ? 'WhatsApp' : how === 'called' ? 'phone' : 'other', how);
+}
+function finishRemind(ids, mark, how) {
+  markReminded(ids, mark);
+  const shared = queueReminderNotes(ids.map(certById).filter(Boolean), how === 'other' ? 'other' : how);
+  toast('Marked as reminded (' + (how === 'called' ? 'phone' : how === 'other' ? 'another way' : how) + ')' + (shared ? ' and saved on the job so everyone sees it' : ' on this device only (no job to write a note on)'));
+  renderSoon(); if (RS.open && RS.open.type === 'remind') paintRemind();
 }
 function copyText(t) {
   try { if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(t); return; } } catch {}
@@ -1127,7 +1191,7 @@ async function softReload() {
     try {
       const all = await fetchAllCerts();
       _certsData = all; S.loadedAt = Date.now(); S.relFail.clear(); derive();
-      _updateCertTabCounts(); render(); _arAutoRelease(all);
+      _updateCertTabCounts(); render(); _arAutoRelease(all); syncReminded();
       loadRelease(all.filter(c => c.status === 'issued').map(c => c.id));
       _loadWaitingCertJobs(true).then(() => { _updateCertTabCounts(); if (view === 'certs') render(); }).catch(() => {});
     } catch (e) { /* keep what is on screen */ }
@@ -1380,6 +1444,7 @@ function install() {
     const r = e.target.closest('#cert-detail-overlay .cp-ex [data-s="hopen"]'); if (r) { const c = certById(r.dataset.id); if (c) _openCertDetail(c); }
   });
   setInterval(() => { if (view === 'certs' && !document.hidden && _certsData && S.loadedAt && Date.now() - S.loadedAt > 5 * 60000) softReload(); }, 60000);
+  setInterval(() => { if (view === 'certs' && !document.hidden) { syncReminded(); if (jget(NQ, []).length) flushReminderNotes(); } }, 30000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden && view === 'certs' && _certsData && S.loadedAt && Date.now() - S.loadedAt > 5 * 60000) softReload(); });
   const mqc = () => { if (view === 'certs') { ensureDom(); render(); } };
   if (MQ.addEventListener) MQ.addEventListener('change', mqc); else MQ.addListener(mqc);

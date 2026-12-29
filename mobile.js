@@ -1238,7 +1238,7 @@
     });
     // a search alone works on the list that is already loaded: no need to ask the portal again
     if (Object.keys(o).every(function (k) { return k === 'query'; }) && safe(function () { return !_invLoading && _invAllItems.length > 0; }, false)) {
-      safe(function () { _invPage = 1; _renderInvoicePage({ live: true }); _loadInvDescriptions(_invItems); _loadInvContacts(_invItems); });
+      safe(function () { _invPage = 1; _renderInvoicePage({ live: true }); _loadInvDescriptions(_invItems); _loadInvContacts(_invItems); _invAskPortal(_invQuery); });
       return;
     }
     safe(function () { return _loadInvoices(true); });
