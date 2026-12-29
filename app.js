@@ -7955,6 +7955,7 @@ function _wireInvContactPicker(box) {
 // load, is reported as "partial" instead of passing an incomplete figure off as the full one.
 const _INV_PAGE = 100, _INV_MAX_PAGES = 60, _INV_ALL_LIMIT = 1000;
 let _invLoadSeq = 0;          // every load gets a number, so a slow older load cannot draw over a newer one
+let _invLoading = false;      // true from the start of a load until its list is drawn (the search box must not draw the old list over the loading message)
 let _invPartialNote = '';     // why the list is partial ('' when every invoice came back)
 async function _invFetchList(params, prog) {
   const rowsOf = r => (r && (r.invoices || r.items)) || [];
@@ -8030,13 +8031,14 @@ async function _invOlderByNumber(params, base, prog) {
 async function _loadInvoices(resetPage = false) {
   if (resetPage) _invPage = 1;
   const seq = ++_invLoadSeq;
+  _invLoading = true;
   const bodyEl = document.getElementById('inv-body');
   if (bodyEl) bodyEl.innerHTML = '<div class="loading-row"><div class="spinner"></div><span id="inv-load-msg">Loading invoices…</span></div>';
 
   const filterParams = {
     view: _invView === 'void' ? 'all' : _invView,   // the portal has no view for voided invoices: they are picked out of "all"
-    ..._invQuery       ? { query:       _invQuery       } : {},
-    ..._invDateFrom    ? { dueDateFrom: _invDateFrom    } : {},
+    // The search text is not sent: the search runs on the loaded list (_invMatchesQuery), so the portal's own search limit (newest 1,000) never applies
+    ..._invDateFrom   ? { dueDateFrom: _invDateFrom    } : {},
     ..._invDateTo      ? { dueDateTo:   _invDateTo      } : {},
   };
 
@@ -8073,6 +8075,7 @@ async function _loadInvoices(resetPage = false) {
                   : prog.failed ? 'some invoices did not load, press Refresh' : '';
   _invTotals    = totals;
   _invAllItems  = _invSortItems(allItems);
+  _invLoading   = false;
 
   // Render immediately — descriptions fill in the background. The render applies the on-screen filters to the whole list and
   // takes the current page from the result (_invFiltered / _invItems).
@@ -8145,7 +8148,38 @@ function _applyInvContact(invId, c) {
 
 // The filters that work on the loaded list (age chip, amount, due dates, chase, owner). They apply to EVERY loaded invoice, not just
 // the page on screen: the pages, the counts and the CSV all come from the result (_invFiltered).
-function _invMakeFilter() {
+// ── The search box ──
+// It searches the loaded list (every invoice of the tab), so it is instant and the portal's own search limit (newest 1,000) never applies.
+// Every word typed must be found in: invoice no, job no, client name, phone, email, both addresses, the notes and (once shown) the work
+// description. Spaces are ignored in the comparison, so "NW9 9SD" and "nw99sd" find the same invoices.
+const _invHayCache = new WeakMap();
+function _invHay(inv) {
+  let h = _invHayCache.get(inv);
+  if (h === undefined) {
+    h = [inv.invoiceNo, inv.jobNo, inv.contactName, inv.contactPhone, inv.contactEmail, inv.siteAddress, inv.contactAddress, inv.notes].filter(Boolean).join(' \n ').toLowerCase();
+    _invHayCache.set(inv, h);
+  }
+  return h;
+}
+function _invQueryParts(q) {
+  q = String(q || '').toLowerCase().trim();
+  return { words: q.split(/\s+/).filter(Boolean), flat: q.replace(/\s+/g, '') };
+}
+let _invQP = { q: '', p: _invQueryParts('') };
+function _invMatchesQuery(inv, q) {
+  q = q === undefined ? _invQuery : q;
+  if (!q) return true;
+  if (_invQP.q !== q) _invQP = { q, p: _invQueryParts(q) };
+  const { words, flat } = _invQP.p;
+  if (!words.length) return true;
+  let h = _invHay(inv);
+  const d = _invDescCache[inv.id];
+  if (d && d.desc) h += ' \n ' + String(d.desc).toLowerCase();
+  const hs = h.replace(/\s+/g, '');
+  return words.every(w => h.includes(w) || hs.includes(w)) || hs.includes(flat);
+}
+
+function _invMakeFilter(skipQuery) {
   const amtMin = _invAmtMin ? parseFloat(_invAmtMin) : null;
   const amtMax = _invAmtMax ? parseFloat(_invAmtMax) : null;
   const dfrom  = _invDateFrom ? new Date(_invDateFrom) : null;
@@ -8153,6 +8187,7 @@ function _invMakeFilter() {
   const chase  = _invChaseFilter, owner = _invOwnerFilter, now = Date.now();
   return inv => {
     if (!_invAgingFilter(inv)) return false;
+    if (!skipQuery && _invQuery && !_invMatchesQuery(inv)) return false;
     const bal = inv.balance ?? ((inv.total||0) - (inv.paidAmount||0));
     const amt = bal <= 0 ? (inv.total||0) : bal;
     if (amtMin !== null && amt < amtMin) return false;
@@ -8182,10 +8217,55 @@ function _invApplyClientFilters() {
   _invItems = _invFiltered.slice(start, start + _invPageSize);
 }
 
-function _renderInvoicePage() {
+// The number in the red card: what the filtered list adds up to
+function _invViewAmtText() {
+  const t = _invTotals || {};
+  return _invViewTotal > 0 ? _invFmt(_invViewTotal) : (_invView==='outstanding'||_invView==='overdue' ? _invFmtPence(t.owedPence) : '—');
+}
+function _invActiveFilterCount() { return [_invDateFrom, _invDateTo, _invAmtMin, _invAmtMax, _invChaseFilter, _invOwnerFilter].filter(Boolean).length; }
+function _invClearBtnHTML(n) {
+  return `<button id="inv-clear-filters" style="padding:5px 10px;border-radius:6px;border:1px solid var(--red);color:var(--red);background:none;font-size:11px;font-weight:600;cursor:pointer">✕ Clear (${n})</button>`;
+}
+async function _invClearAllFilters() {
+  const f = document.activeElement; if (f && f.id && f.id.indexOf('inv-') === 0 && f.blur) f.blur();   // a box still holding the old text must not put it back
+  _invDateFrom = ''; _invDateTo = ''; _invAmtMin = ''; _invAmtMax = ''; _invChaseFilter = ''; _invOwnerFilter = '';
+  await _loadInvoices(true);
+}
+// While someone types in the search box or the Min / Max boxes only the list below changes. The filter bar is NOT rebuilt (a rebuilt box
+// loses the cursor, and on an iPhone the keyboard shuts every time): just the numbers in the cards and the red Clear button are brought up to date.
+function _invPatchTop() {
+  const dang = document.querySelector('#inv-top .inv-card.danger .inv-card-val'), txt = _invViewAmtText();
+  if (dang && dang.textContent !== txt) dang.textContent = txt;
+  const tot = document.getElementById('inv-card-total');
+  if (tot && tot.textContent !== String(_invTotal)) tot.textContent = _invTotal;
+  const n = _invActiveFilterCount(), b = document.getElementById('inv-clear-filters');
+  if (!n) { if (b) b.remove(); return; }
+  if (b) { const t = `✕ Clear (${n})`; if (b.textContent !== t) b.textContent = t; return; }
+  const bar = document.getElementById('inv-amt-max') && document.getElementById('inv-amt-max').parentNode;
+  if (!bar) return;
+  bar.insertAdjacentHTML('beforeend', _invClearBtnHTML(n));
+  document.getElementById('inv-clear-filters').addEventListener('click', _invClearAllFilters);
+}
+
+function _renderInvoicePage(opts) {
+  // A box that is being typed in is read first, so a full redraw (a list that has just finished loading, a tab change ...) cannot lose the
+  // few letters typed since the last pause: the page is drawn from the same text the person sees.
+  const typing = document.activeElement;
+  if (typing && !(opts && opts.live)) {
+    if (typing.id === 'inv-search') { const q = typing.value.trim(); if (q !== _invQuery) { _invQuery = q; _invPage = 1; } }
+    else if (typing.id === 'inv-amt-min' && typing.value !== _invAmtMin) { _invAmtMin = typing.value; _invPage = 1; }
+    else if (typing.id === 'inv-amt-max' && typing.value !== _invAmtMax) { _invAmtMax = typing.value; _invPage = 1; }
+  }
   _invApplyClientFilters();
   const topEl  = document.getElementById('inv-top');
   const bodyEl = document.getElementById('inv-body');
+  // live: keep the filter bar (and the box being typed in) exactly as it is and redraw only the list
+  if (opts && opts.live && topEl && bodyEl && document.getElementById('inv-search')) {
+    _invPatchTop();
+    bodyEl.innerHTML = _buildInvBodyHTML();
+    _wireInvControls(true);
+    return;
+  }
   // The filter bar is rebuilt on every redraw, which throws away the box being typed in: remember it (and any text not searched yet)
   const ae = document.activeElement;
   const keep = (topEl && ae && ae.id && topEl.contains(ae)) ? { id: ae.id, type: ae.type, value: ae.value, s: ae.selectionStart, e: ae.selectionEnd } : null;
@@ -8196,8 +8276,6 @@ function _renderInvoicePage() {
   if (phoneBar) { const ns = document.getElementById('inv-search'); if (ns) ns.parentNode.classList.add('m-inv-main'); }   // mark it straight away so the box is not hidden (and cannot take the cursor) in between
   _wireInvControls();
   if (keep) {
-    const first = document.getElementById(keep.id);
-    if (first && (keep.type === 'text' || keep.type === 'number') && first.value !== keep.value) first.value = keep.value;   // keep what was typed while the list was loading
     const putBack = () => {
       const el = document.getElementById(keep.id), cur = document.activeElement;
       if (!el || cur === el || (cur && cur !== document.body)) return true;   // gone, already there, or the user clicked somewhere else: leave it
@@ -8257,10 +8335,8 @@ function _buildInvTopHTML() {
   const curSort  = `${_invSortBy}|${_invSortDir}`;
   const sortSel  = sorts.map(s=>`<option value="${s.val}"${curSort===s.val?' selected':''}>${s.label}</option>`).join('');
 
-  const activeFilters = [_invDateFrom, _invDateTo, _invAmtMin, _invAmtMax, _invChaseFilter, _invOwnerFilter].filter(Boolean).length;
-  const clearFiltersBtn = activeFilters
-    ? `<button id="inv-clear-filters" style="padding:5px 10px;border-radius:6px;border:1px solid var(--red);color:var(--red);background:none;font-size:11px;font-weight:600;cursor:pointer">✕ Clear (${activeFilters})</button>`
-    : '';
+  const activeFilters = _invActiveFilterCount();
+  const clearFiltersBtn = activeFilters ? _invClearBtnHTML(activeFilters) : '';
 
   const chaseChips = [
     { key:'',          label:'All'            },
@@ -8286,7 +8362,7 @@ function _buildInvTopHTML() {
   </div>` : '';
 
   const viewLabel = { outstanding:'Outstanding', overdue:'Overdue', all:'All', draft:'Drafts', paid:'Paid', void:'Void' }[_invView] || _invView;
-  const viewAmt   = _invViewTotal > 0 ? _invFmt(_invViewTotal) : (_invView==='outstanding'||_invView==='overdue' ? _invFmtPence(t.owedPence) : '—');
+  const viewAmt   = _invViewAmtText();
   const viewAmtLbl = _invView==='paid' ? 'Total Paid' : _invView==='draft' ? 'Draft Total' : _invView==='void' ? 'Voided Total' : 'Total Owed';
   return `
     <div class="inv-cards">
@@ -8312,7 +8388,7 @@ function _buildInvTopHTML() {
     ${chaseFilterHTML}
     ${ownerFilterHTML}
     <div class="inv-filter-bar">
-      <input type="text" id="inv-search" placeholder="Search invoice, contact…" value="${esc(_invQuery)}">
+      <input type="search" id="inv-search" placeholder="Search invoice, client, address, phone…" value="${esc(_invQuery)}" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Search the invoices">
       ${ctBox}
       <select id="inv-sort">${sortSel}</select>
       <button id="inv-csv-btn" style="padding:5px 10px;border-radius:6px;border:1px solid var(--border);background:var(--surface);color:var(--text);font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap">⬇ CSV</button>
@@ -8520,7 +8596,10 @@ async function _loadChaseNotes(jobId, el) {
   }
 }
 
-function _wireInvControls() {
+// bodyOnly: only the list below the filter bar was redrawn (see _renderInvoicePage's live mode), so the filter bar's own controls
+// (tabs, chips, search, sort, dates, amounts, CSV ...) still have their handlers and must not get a second set.
+function _wireInvControls(bodyOnly) {
+  if (!bodyOnly) {
   document.querySelectorAll('[data-invtab]').forEach(btn => {
     btn.addEventListener('click', async () => {
       _invView = btn.dataset.invtab;
@@ -8555,6 +8634,7 @@ function _wireInvControls() {
       _loadInvDescriptions(_invItems); _loadInvContacts(_invItems);
     });
   });
+  }   // end of the filter bar's first part
 
   function _showAssignPopover(invId, anchorEl) {
     // Find all invoices for the same client (matched by phone or contactId)
@@ -8617,15 +8697,27 @@ function _wireInvControls() {
     });
   });
 
+  if (!bodyOnly) {
+  // The search works on the loaded list, so it answers at once and only the list below is redrawn: the box keeps the cursor
+  // (and the phone keeps its keyboard). Enter, or the x in the box, searches straight away instead of after the short pause.
   let _invSrchTimer;
   const searchEl = document.getElementById('inv-search');
   if (searchEl) {
-    searchEl.addEventListener('input', () => {
-      clearTimeout(_invSrchTimer);
-      _invSrchTimer = setTimeout(async () => {
-        _invQuery = (document.getElementById('inv-search') || searchEl).value.trim();   // the live box: the page may have been redrawn since the key press
-        await _loadInvoices(true);
-      }, 450);
+    const apply = () => {
+      const el = document.getElementById('inv-search') || searchEl;
+      const q = el.value.trim();
+      if (q === _invQuery) return;
+      _invQuery = q; _invPage = 1;
+      if (_invLoading) return;   // the list is still loading: the finished list is drawn with this search already applied
+      _renderInvoicePage({ live: true });
+      _loadInvDescriptions(_invItems); _loadInvContacts(_invItems);
+    };
+    searchEl.addEventListener('input', () => { clearTimeout(_invSrchTimer); _invSrchTimer = setTimeout(apply, 150); });
+    searchEl.addEventListener('search', () => { clearTimeout(_invSrchTimer); apply(); });   // the x in a search box (and Enter in some browsers)
+    searchEl.addEventListener('keydown', e => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault(); clearTimeout(_invSrchTimer); apply();
+      if (window.matchMedia && matchMedia('(pointer: coarse)').matches) searchEl.blur();   // phone: Search closes the keyboard so the results can be seen
     });
   }
 
@@ -8638,6 +8730,7 @@ function _wireInvControls() {
     _invSortBy = by; _invSortDir = dir;
     await _loadInvoices(true);
   });
+  }   // end of the filter bar's second part
 
   // ── Checkbox select + bulk download ──
   const bulkBar   = document.getElementById('inv-bulk-bar');
@@ -9097,6 +9190,7 @@ function _wireInvControls() {
     });
   });
 
+  if (!bodyOnly) {
   // Date range filters
   let _invDateTimer;
   const dateFromEl = document.getElementById('inv-date-from');
@@ -9116,7 +9210,7 @@ function _wireInvControls() {
   let _invAmtTimer;
   const amtMinEl = document.getElementById('inv-amt-min');
   const amtMaxEl = document.getElementById('inv-amt-max');
-  const redrawAfterAmount = () => { _invPage = 1; _renderInvoicePage(); _loadInvDescriptions(_invItems); _loadInvContacts(_invItems); };
+  const redrawAfterAmount = () => { _invPage = 1; _renderInvoicePage({ live: true }); _loadInvDescriptions(_invItems); _loadInvContacts(_invItems); };
   if (amtMinEl) amtMinEl.addEventListener('input', () => {
     _invAmtMin = amtMinEl.value;
     clearTimeout(_invAmtTimer);
@@ -9129,10 +9223,7 @@ function _wireInvControls() {
   });
 
   // Clear all extra filters
-  document.getElementById('inv-clear-filters')?.addEventListener('click', async () => {
-    _invDateFrom = ''; _invDateTo = ''; _invAmtMin = ''; _invAmtMax = ''; _invChaseFilter = ''; _invOwnerFilter = '';
-    await _loadInvoices(true);
-  });
+  document.getElementById('inv-clear-filters')?.addEventListener('click', _invClearAllFilters);
 
   // CSV export
   document.getElementById('inv-csv-btn')?.addEventListener('click', () => _invExportCSV());
@@ -9141,6 +9232,7 @@ function _wireInvControls() {
   document.getElementById('inv-stmt-btn')?.addEventListener('click', async e => {
     await _invDownloadStatement(e.currentTarget);
   });
+  }   // end of the filter bar's third part
 
   // paging works on the filtered list; the render takes the page from it
   document.getElementById('inv-prev-page')?.addEventListener('click', () => {
@@ -9497,7 +9589,7 @@ async function _invDownloadStatement(stmtBtn) {
       return got;
     });
     if (_invContactTypes().length > 1) allItems = _invSortItems(allItems);   // several types come back one type after another: put them in the chosen order
-    allItems = allItems.filter(_invMakeFilter());   // the same filters as the list on screen (age, amount, dates, chase, owner)
+    allItems = allItems.filter(_invMakeFilter(true));   // the same filters as the list on screen (age, amount, dates, chase, owner); the search text was already used by the portal above
 
     if (!allItems.length) { alert('No invoices match the current filters.'); return; }
 

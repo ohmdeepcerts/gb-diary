@@ -317,12 +317,15 @@ function record(kind, c, items, x) {
 // make the Invoices page's WhatsApp marks reflect chases other people made (they are only kept on one device otherwise)
 function shareToInvoicesPage() {
   try {
-    let any = false;
+    let any = false, anyMail = false;
     S.clients.forEach(c => c.ev.forEach(e => {
-      if (e.kind !== 'wa') return;
-      e.nums.forEach(n => { const row = c.inv.find(r => String(r.no).toUpperCase() === n); if (!row) return; const cur = _invWaLog[row.id]; if (!cur || Date.parse(cur.time) < e.t) { _invWaLog[row.id] = { time: new Date(e.t).toISOString(), user: e.by || 'Staff' }; any = true; } });
+      if (e.kind !== 'wa' && e.kind !== 'email') return;
+      // WhatsApp chases go to the Invoices page's WhatsApp marks; email chases made on other devices go to its "emailed" marks (_invEmailSeen, never _invEmailLog: that one is for emails sent from this device)
+      const log = e.kind === 'wa' ? _invWaLog : _invEmailSeen;
+      e.nums.forEach(n => { const row = c.inv.find(r => String(r.no).toUpperCase() === n); if (!row) return; const cur = log[row.id]; if (!cur || Date.parse(cur.time) < e.t) { log[row.id] = { time: new Date(e.t).toISOString(), user: e.by || 'Staff' }; if (e.kind === 'wa') any = true; else anyMail = true; } });
     }));
     if (any) localStorage.setItem('_invWaLog', JSON.stringify(_invWaLog));
+    if (anyMail) localStorage.setItem('m_email_seen', JSON.stringify(_invEmailSeen));
   } catch {}
 }
 

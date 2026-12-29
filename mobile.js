@@ -654,6 +654,8 @@
           var tx = String((row.after && row.after.text) || ''), m;
           if ((m = /WhatsApp chase sent\s*\u2014\s*Invoice\s+([A-Za-z0-9-]+)/.exec(tx))) take(_invWaLog, byNo[m[1]], row);
           else if ((m = /Consolidated WhatsApp chase\s*\u2014\s*(.+?)\s*\u2014\s*Total/.exec(tx))) m[1].split(/,\s*/).forEach(function (p) { var k = /^([A-Za-z0-9-]+)\s/.exec(p); if (k) take(_invWaLog, byNo[k[1]], row); });
+          // an email chase written by the Chase desk on any device ("Email chase - INV-1 £10.00, INV-2 £5.00 - Total ..."): shown as Emailed here too
+          else if ((m = /Email chase\s*\u2014\s*(.+?)\s*\u2014\s*Total/.exec(tx))) m[1].split(/,\s*/).forEach(function (p) { var k = /^([A-Za-z0-9-]+)\s/.exec(p); if (k && byId[byNo[k[1]]]) take(_invEmailSeen, byNo[k[1]], row); });
         });
         if (!r || !r.hasMore) break;
       }
@@ -1234,6 +1236,11 @@
       if ('to' in o) { _invDateTo = o.to; var t = $('#inv-date-to'); if (t) t.value = o.to; }
       if ('query' in o) { _invQuery = o.query; var q = $('#inv-search'); if (q) q.value = o.query; }
     });
+    // a search alone works on the list that is already loaded: no need to ask the portal again
+    if (Object.keys(o).every(function (k) { return k === 'query'; }) && safe(function () { return !_invLoading && _invAllItems.length > 0; }, false)) {
+      safe(function () { _invPage = 1; _renderInvoicePage({ live: true }); _loadInvDescriptions(_invItems); _loadInvContacts(_invItems); });
+      return;
+    }
     safe(function () { return _loadInvoices(true); });
   }
   var heroShown = null, snap = null, lastPage = null;
@@ -1407,6 +1414,7 @@
         if (amtMax !== null && amt > amtMax) return false;
         if (dfrom && inv.dueAt && new Date(inv.dueAt) < dfrom) return false;
         if (dto && inv.dueAt && new Date(inv.dueAt) > dto) return false;
+        if (_invQuery && typeof _invMatchesQuery === 'function' && !_invMatchesQuery(inv)) return false;   // the search runs on the loaded list
         var ch = _invChaseFilter;
         if (ch === 'not-wa' && _invWaLog[inv.id]) return false;
         if (ch === 'not-email' && (_invEmailLog[inv.id] || _invEmailSeen[inv.id])) return false;
@@ -1553,12 +1561,16 @@
   function installMoney() {
     if (typeof _renderInvoicePage !== 'function' || window._renderInvoicePage._m) return;
     var orig = window._renderInvoicePage;
-    window._renderInvoicePage = function () {
+    window._renderInvoicePage = function (opts) {
+      // live = only the list below the filter bar is redrawn (typing in the search or amount boxes): the filter bar, and with it the
+      // CSV / Statement buttons that sit up in the page header, stay exactly as they are
+      var live = !!(opts && opts.live);
       // last render's CSV / Statement buttons sit up in the page header: take them out BEFORE the page rebuilds, otherwise the page
       // finds those old buttons by their id when it wires the new ones (and the new buttons are left dead)
-      safe(function () { var a = $('#d-acts'); if (a) a.remove(); });
+      if (!live) safe(function () { var a = $('#d-acts'); if (a) a.remove(); });
       var r = orig.apply(this, arguments);
-      if (isPhone()) { safe(function () { var a = $('#d-acts'); if (a) a.remove(); }); safe(paintMoney); } else { safe(deskToolbar); safe(paintMoney); }       // on a computer paintMoney also puts the table back when "Table view" is chosen
+      if (live) { safe(paintMoney); }
+      else if (isPhone()) { safe(function () { var a = $('#d-acts'); if (a) a.remove(); }); safe(paintMoney); } else { safe(deskToolbar); safe(paintMoney); }       // on a computer paintMoney also puts the table back when "Table view" is chosen
       return r;
     };
     window._renderInvoicePage._m = true;
